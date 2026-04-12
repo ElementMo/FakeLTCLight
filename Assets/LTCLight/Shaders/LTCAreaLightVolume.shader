@@ -126,10 +126,8 @@ Shader "LTCLightMinimal/Area Light Volume"
                 half4 g2 = tex2D(_CameraGBufferTexture2, uv);
                 UnityStandardData data = UnityStandardDataFromGbuffer(g0, g1, g2);
 
-                half3 worldNorm = normalize(data.normalWorld);
-                half3 viewDir = normalize(_WorldSpaceCameraPos - worldPos);
-
-                if (dot(worldNorm, toLightCenter) <= 0) return 0;
+                float3 worldNorm = LTCLight_SafeNormalize((float3)data.normalWorld);
+                float3 viewDir = LTCLight_SafeNormalize(_WorldSpaceCameraPos - worldPos);
 
                 float smoothness = data.smoothness;
                 float perceptualRoughness = SmoothnessToPerceptualRoughness(smoothness);
@@ -155,8 +153,8 @@ Shader "LTCLightMinimal/Area Light Volume"
                 float3 T1p = viewDir - worldNorm * dot(viewDir, worldNorm);
                 float useX = step(0.999, abs(worldNorm.y));
                 float3 axis = lerp(float3(0, 1, 0), float3(1, 0, 0), useX);
-                float3 T1s = normalize(cross(axis, worldNorm));
-                float3 T1 = normalize(T1p + T1s * 1e-4);
+                float3 T1s = LTCLight_SafeNormalize(cross(axis, worldNorm));
+                float3 T1 = LTCLight_SafeNormalize(T1p + T1s * 1e-4);
                 float3 T2 = cross(worldNorm, T1);
                 float3x3 identityBrdf = float3x3(float3(T1), float3(T2), float3(worldNorm));
                 Minv = mul(Minv, identityBrdf);
@@ -168,9 +166,22 @@ Shader "LTCLightMinimal/Area Light Volume"
                 Lw[3] = _LTC_V3.xyz - worldPos;
 
                 float3 screenNorm = cross(Lw[1] - Lw[0], Lw[2] - Lw[0]);
+                float facing = dot(screenNorm, Lw[0]);
+                bool flipWinding = false;
                 if (_LTC_Params.y <= 0.5)
                 {
-                    if (dot(screenNorm, Lw[0]) < 0) return 0;
+                    if (facing < 0) return 0;
+                }
+                else
+                {
+                    flipWinding = facing < 0;
+                }
+
+                if (flipWinding)
+                {
+                    float3 tmp = Lw[1];
+                    Lw[1] = Lw[2];
+                    Lw[2] = tmp;
                 }
 
                 float3 outCol = 0;
@@ -225,6 +236,13 @@ Shader "LTCLightMinimal/Area Light Volume"
                             float3 subLw3 = subV3 - worldPos;
                             float3 subLightColor = lightColor * sampledColor;
 
+                            if (flipWinding)
+                            {
+                                float3 tmp = subLw1;
+                                subLw1 = subLw2;
+                                subLw2 = tmp;
+                            }
+
                             if (_LTC_Params.z > 0.5)
                             {
                                 float diffIntensity = LTCLight_EvaluateIntensity(subLw0, subLw1, subLw2, subLw3, identityBrdf);
@@ -241,7 +259,6 @@ Shader "LTCLightMinimal/Area Light Volume"
                 }
 
                 float edgeFalloff = 1 - smoothstep(0, range, distToCenter);
-
                 return half4(outCol * edgeFalloff, 1);
             }
             ENDCG

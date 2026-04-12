@@ -11,6 +11,11 @@ static const float LTCLight_LutSize = 256.0;
 static const float LTCLight_LutScale = (LTCLight_LutSize - 1.0) / LTCLight_LutSize;
 static const float LTCLight_LutBias = 0.5 / LTCLight_LutSize;
 
+float3 LTCLight_SafeNormalize(float3 v)
+{
+    return v * rsqrt(max(dot(v, v), 1e-12));
+}
+
 float LTCLight_acos_fast(float inX)
 {
     inX = clamp(inX, -1.0, 1.0);
@@ -86,6 +91,8 @@ void LTCLight_ClipQuadToHorizon(inout float3 L[5], out int n)
             L[1] = -L[1].z * L[2] + L[2].z * L[1];
             L[3] = L[0];
             break;
+        case 5:
+            break;
         case 6:
             n = 4;
             L[0] = -L[0].z * L[1] + L[1].z * L[0];
@@ -102,6 +109,8 @@ void LTCLight_ClipQuadToHorizon(inout float3 L[5], out int n)
             L[1] = -L[2].z * L[3] + L[3].z * L[2];
             L[2] = L[3];
             break;
+        case 10:
+            break;
         case 11:
             n = 5;
             L[4] = L[3];
@@ -117,6 +126,8 @@ void LTCLight_ClipQuadToHorizon(inout float3 L[5], out int n)
             n = 5;
             L[4] = -L[0].z * L[3] + L[3].z * L[0];
             L[0] = -L[0].z * L[1] + L[1].z * L[0];
+            break;
+        default:
             break;
     }
 
@@ -139,10 +150,10 @@ float LTCLight_EvaluateIntensity(float3 Lw0, float3 Lw1, float3 Lw2, float3 Lw3,
     LTCLight_ClipQuadToHorizon(L, n);
     if (n == 0) return 0;
 
-    L[0] = normalize(L[0]);
-    L[1] = normalize(L[1]);
-    L[2] = normalize(L[2]);
-    L[3] = normalize(L[3]);
+    L[0] = LTCLight_SafeNormalize(L[0]);
+    L[1] = LTCLight_SafeNormalize(L[1]);
+    L[2] = LTCLight_SafeNormalize(L[2]);
+    L[3] = LTCLight_SafeNormalize(L[3]);
 
     float sum = 0;
     sum += LTCLight_IntegrateEdge(L[0], L[1]).z;
@@ -151,7 +162,7 @@ float LTCLight_EvaluateIntensity(float3 Lw0, float3 Lw1, float3 Lw2, float3 Lw3,
     [branch]
     if (n >= 4)
     {
-        L[4] = normalize(L[4]);
+        L[4] = LTCLight_SafeNormalize(L[4]);
         sum += LTCLight_IntegrateEdge(L[3], L[4]).z;
         [branch]
         if (n == 5)
