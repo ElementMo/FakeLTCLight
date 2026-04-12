@@ -7,6 +7,7 @@ namespace LTCLightMinimal
     public sealed class LTCAreaLight : MonoBehaviour
     {
         private const int MaxSampleCount = 2;
+        private const float MinRange = 0.01f;
 
         public Vector2 Size = new Vector2(1.0f, 1.0f);
         public float Range = 5.0f;
@@ -86,7 +87,7 @@ namespace LTCLightMinimal
 
         private void OnValidate()
         {
-            if (Range < 0.01f) Range = 0.01f;
+            if (Range < MinRange) Range = MinRange;
             if (Size.x < 0.0f) Size.x = 0.0f;
             if (Size.y < 0.0f) Size.y = 0.0f;
             ClampSerializedValues();
@@ -137,21 +138,56 @@ namespace LTCLightMinimal
             _volumeObject.transform.localScale = new Vector3(diameter, diameter, diameter);
         }
 
+        public void GetLightGeometry(
+            out Vector3 center,
+            out Vector3 rightAxis,
+            out Vector3 upAxis,
+            out Vector3 normal,
+            out Vector3 v0,
+            out Vector3 v1,
+            out Vector3 v2,
+            out Vector3 v3)
+        {
+            var halfW = Size.x * 0.5f;
+            var halfH = Size.y * 0.5f;
+
+            center = transform.position;
+            rightAxis = transform.right * halfW;
+            upAxis = transform.up * halfH;
+            normal = transform.forward;
+
+            v0 = center - rightAxis - upAxis; // bottom-left
+            v1 = center - rightAxis + upAxis; // top-left
+            v2 = center + rightAxis - upAxis; // bottom-right
+            v3 = center + rightAxis + upAxis; // top-right
+        }
+
+        private void OnDrawGizmos()
+        {
+            GetLightGeometry(out var center, out _, out _, out var normal, out var v0, out var v1, out var v2, out var v3);
+
+            var surfaceColor = UnityEngine.Color.Lerp(Color, UnityEngine.Color.white, 0.35f);
+            surfaceColor.a = 1.0f;
+            Gizmos.color = surfaceColor;
+            Gizmos.DrawLine(v0, v1);
+            Gizmos.DrawLine(v1, v3);
+            Gizmos.DrawLine(v3, v2);
+            Gizmos.DrawLine(v2, v0);
+
+            var normalLength = Mathf.Max(0.25f, Mathf.Min(Range, Mathf.Max(Size.x, Size.y) * 0.5f));
+            Gizmos.DrawLine(center, center + normal * normalLength);
+
+            var rangeColor = UnityEngine.Color.Lerp(Color, UnityEngine.Color.white, 0.6f);
+            rangeColor.a = 1.0f;
+            Gizmos.color = rangeColor;
+            Gizmos.DrawWireSphere(center, Range);
+        }
+
         private void UpdateMaterialProperties()
         {
             if (_volumeRenderer == null) return;
 
-            var halfW = Size.x * 0.5f;
-            var halfH = Size.y * 0.5f;
-
-            var c = transform.position;
-            var r = transform.right * halfW;
-            var u = transform.up * halfH;
-
-            var v0 = c - r - u; // bottom-left
-            var v1 = c - r + u; // top-left
-            var v2 = c + r - u; // bottom-right
-            var v3 = c + r + u; // top-right
+            GetLightGeometry(out _, out _, out _, out _, out var v0, out var v1, out var v2, out var v3);
 
             _mpb.Clear();
             _mpb.SetVector(PropV0, new Vector4(v0.x, v0.y, v0.z, 1.0f));

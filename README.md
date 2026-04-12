@@ -34,6 +34,19 @@
 4. 视需要调整 `TextureScale` 和 `TextureOffset`，控制图案分布。
 5. 调整 `SampleCountX` 和 `SampleCountY`，在质量与性能之间取平衡。
 
+## Scene 视图可视化
+
+- `LTCAreaLight` 现在会在 Scene 视图中始终显示基础 Gizmo。
+- 默认可看到：
+  - 矩形发光面轮廓
+  - 面光正面的法线方向
+  - 基于 `Range` 的范围线框球
+- 选中 `LTCAreaLight` 后，可以直接在 Scene 视图中拖拽 Handles：
+  - 沿本地右方向调整宽度 `Size.x`
+  - 沿本地上方向调整高度 `Size.y`
+  - 通过半径手柄调整 `Range`
+- 这些 Gizmo 和 Handles 仅用于编辑器辅助，不改变 LTC 光照逻辑本身。
+
 ### 已知限制
 
 - 当前版本只规划并实现发光贴图对实际打光的影响，不包含单独的可见发光面板渲染。
