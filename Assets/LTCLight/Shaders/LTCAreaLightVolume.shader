@@ -5,6 +5,7 @@ Shader "LTCLightMinimal/Area Light Volume"
         _StencilRef ("Stencil Ref", Int) = 0
         _StencilReadMask ("Stencil Read Mask", Int) = 255
         [Enum(Always, 8, Equal, 3)] _StencilComp ("Stencil Comp", Float) = 8
+        _LTC_EmissionTex ("Emission Texture", 2D) = "white" {}
     }
 
     SubShader
@@ -47,6 +48,7 @@ Shader "LTCLightMinimal/Area Light Volume"
             sampler2D _CameraGBufferTexture0;
             sampler2D _CameraGBufferTexture1;
             sampler2D _CameraGBufferTexture2;
+            sampler2D _LTC_EmissionTex;
 
             float4 _LTC_V0;
             float4 _LTC_V1;
@@ -54,6 +56,10 @@ Shader "LTCLightMinimal/Area Light Volume"
             float4 _LTC_V3;
             float4 _LTC_LightColorIntensity;
             float4 _LTC_Params;
+            float4 _LTC_EmissionTex_ST;
+            float4 _LTC_TextureParams;
+
+            static const int LTCLight_MaxTextureSamples = 2;
 
             struct appdata
             {
@@ -169,17 +175,69 @@ Shader "LTCLightMinimal/Area Light Volume"
 
                 float3 outCol = 0;
                 float3 lightColor = _LTC_LightColorIntensity.rgb * _LTC_LightColorIntensity.a;
+                bool useEmissionTexture = _LTC_TextureParams.x > 0.5;
 
-                if (_LTC_Params.z > 0.5)
+                if (!useEmissionTexture)
                 {
-                    float diffIntensity = LTCLight_EvaluateIntensity(Lw[0], Lw[1], Lw[2], Lw[3], identityBrdf);
-                    outCol += data.diffuseColor * (diffIntensity * lightColor);
+                    if (_LTC_Params.z > 0.5)
+                    {
+                        float diffIntensity = LTCLight_EvaluateIntensity(Lw[0], Lw[1], Lw[2], Lw[3], identityBrdf);
+                        outCol += data.diffuseColor * (diffIntensity * lightColor);
+                    }
+
+                    if (_LTC_Params.w > 0.5)
+                    {
+                        float specIntensity = LTCLight_EvaluateIntensity(Lw[0], Lw[1], Lw[2], Lw[3], Minv);
+                        outCol += data.specularColor * (specIntensity * lightColor * spec_amp);
+                    }
                 }
-
-                if (_LTC_Params.w > 0.5)
+                else
                 {
-                    float specIntensity = LTCLight_EvaluateIntensity(Lw[0], Lw[1], Lw[2], Lw[3], Minv);
-                    outCol += data.specularColor * (specIntensity * lightColor * spec_amp);
+                    int sampleCountX = clamp((int)round(_LTC_TextureParams.y), 1, LTCLight_MaxTextureSamples);
+                    int sampleCountY = clamp((int)round(_LTC_TextureParams.z), 1, LTCLight_MaxTextureSamples);
+
+                    [unroll]
+                    for (int sampleY = 0; sampleY < LTCLight_MaxTextureSamples; sampleY++)
+                    {
+                        if (sampleY >= sampleCountY) continue;
+
+                        [unroll]
+                        for (int sampleX = 0; sampleX < LTCLight_MaxTextureSamples; sampleX++)
+                        {
+                            if (sampleX >= sampleCountX) continue;
+
+                            float2 uvMin = float2(sampleX / (float)sampleCountX, sampleY / (float)sampleCountY);
+                            float2 uvMax = float2((sampleX + 1.0) / sampleCountX, (sampleY + 1.0) / sampleCountY);
+                            float2 sampleUv = LTCLight_TransformUV((uvMin + uvMax) * 0.5, _LTC_EmissionTex_ST);
+                            float3 sampledColor = tex2D(_LTC_EmissionTex, sampleUv).rgb;
+
+                            if (max(sampledColor.r, max(sampledColor.g, sampledColor.b)) <= 1e-4) continue;
+
+                            float3 subV0;
+                            float3 subV1;
+                            float3 subV2;
+                            float3 subV3;
+                            LTCLight_BuildSubRect(_LTC_V0.xyz, _LTC_V1.xyz, _LTC_V2.xyz, _LTC_V3.xyz, uvMin, uvMax, subV0, subV1, subV2, subV3);
+
+                            float3 subLw0 = subV0 - worldPos;
+                            float3 subLw1 = subV1 - worldPos;
+                            float3 subLw2 = subV2 - worldPos;
+                            float3 subLw3 = subV3 - worldPos;
+                            float3 subLightColor = lightColor * sampledColor;
+
+                            if (_LTC_Params.z > 0.5)
+                            {
+                                float diffIntensity = LTCLight_EvaluateIntensity(subLw0, subLw1, subLw2, subLw3, identityBrdf);
+                                outCol += data.diffuseColor * (diffIntensity * subLightColor);
+                            }
+
+                            if (_LTC_Params.w > 0.5)
+                            {
+                                float specIntensity = LTCLight_EvaluateIntensity(subLw0, subLw1, subLw2, subLw3, Minv);
+                                outCol += data.specularColor * (specIntensity * subLightColor * spec_amp);
+                            }
+                        }
+                    }
                 }
 
                 float edgeFalloff = 1 - smoothstep(0, range, distToCenter);

@@ -1,10 +1,13 @@
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace LTCLightMinimal
 {
     [ExecuteInEditMode]
     public sealed class LTCAreaLight : MonoBehaviour
     {
+        private const int MaxSampleCount = 2;
+
         public Vector2 Size = new Vector2(1.0f, 1.0f);
         public float Range = 5.0f;
         public Color Color = Color.white;
@@ -12,6 +15,26 @@ namespace LTCLightMinimal
         public bool DoubleSided;
         public bool Diffuse = true;
         public bool Specular = true;
+        public bool UseEmissionTexture = true;
+        public Texture2D EmissionTexture;
+        public Vector2 TextureScale = Vector2.one;
+        public Vector2 TextureOffset = Vector2.zero;
+        [FormerlySerializedAs("SampleCountX")]
+        [SerializeField] private int _sampleCountX = 2;
+        [FormerlySerializedAs("SampleCountY")]
+        [SerializeField] private int _sampleCountY = 2;
+
+        public int SampleCountX
+        {
+            get => _sampleCountX;
+            set => _sampleCountX = Mathf.Clamp(value, 1, MaxSampleCount);
+        }
+
+        public int SampleCountY
+        {
+            get => _sampleCountY;
+            set => _sampleCountY = Mathf.Clamp(value, 1, MaxSampleCount);
+        }
 
         public Shader VolumeShader;
 
@@ -26,9 +49,13 @@ namespace LTCLightMinimal
         private static readonly int PropV3 = Shader.PropertyToID("_LTC_V3");
         private static readonly int PropLightColorIntensity = Shader.PropertyToID("_LTC_LightColorIntensity");
         private static readonly int PropParams = Shader.PropertyToID("_LTC_Params");
+        private static readonly int PropEmissionTex = Shader.PropertyToID("_LTC_EmissionTex");
+        private static readonly int PropEmissionTexST = Shader.PropertyToID("_LTC_EmissionTex_ST");
+        private static readonly int PropTextureParams = Shader.PropertyToID("_LTC_TextureParams");
 
         private void OnEnable()
         {
+            ClampSerializedValues();
             EnsureVolume();
             UpdateVolumeTransform();
             UpdateMaterialProperties();
@@ -62,6 +89,13 @@ namespace LTCLightMinimal
             if (Range < 0.01f) Range = 0.01f;
             if (Size.x < 0.0f) Size.x = 0.0f;
             if (Size.y < 0.0f) Size.y = 0.0f;
+            ClampSerializedValues();
+        }
+
+        private void ClampSerializedValues()
+        {
+            SampleCountX = _sampleCountX;
+            SampleCountY = _sampleCountY;
         }
 
         private void EnsureVolume()
@@ -126,6 +160,14 @@ namespace LTCLightMinimal
             _mpb.SetVector(PropV3, new Vector4(v3.x, v3.y, v3.z, 1.0f));
             _mpb.SetVector(PropLightColorIntensity, new Vector4(Color.r, Color.g, Color.b, Intensity));
             _mpb.SetVector(PropParams, new Vector4(Range, DoubleSided ? 1.0f : 0.0f, Diffuse ? 1.0f : 0.0f, Specular ? 1.0f : 0.0f));
+
+            var useEmissionTexture = UseEmissionTexture && EmissionTexture != null;
+            _mpb.SetVector(PropEmissionTexST, new Vector4(TextureScale.x, TextureScale.y, TextureOffset.x, TextureOffset.y));
+            _mpb.SetVector(PropTextureParams, new Vector4(useEmissionTexture ? 1.0f : 0.0f, SampleCountX, SampleCountY, 0.0f));
+            if (useEmissionTexture)
+            {
+                _mpb.SetTexture(PropEmissionTex, EmissionTexture);
+            }
 
             _volumeRenderer.SetPropertyBlock(_mpb);
         }

@@ -1,0 +1,41 @@
+# FakeLTCLight
+
+## 贴图面光支持
+
+当前 `LTCLightMinimal.LTCAreaLight` 支持用一张 `Texture2D` 作为发光贴图来调制矩形面光的实际输出。
+
+### 工作方式
+
+- 仅支持当前项目使用的内置渲染管线 Deferred 路径。
+- 贴图颜色会与 `Color * Intensity` 相乘，直接影响 diffuse / specular 面光结果。
+- 实现采用近似采样，不是严格的纹理化 LTC 解析积分。
+- 未指定贴图，或关闭 `UseEmissionTexture` 时，会回退到原先的纯色矩形面光行为。
+
+### LTCAreaLight 新增参数
+
+- `UseEmissionTexture`
+  - 是否启用发光贴图路径。
+- `EmissionTexture`
+  - 用于调制面光输出的贴图。
+- `TextureScale`
+  - 控制贴图平铺缩放，默认 `(1, 1)`。
+- `TextureOffset`
+  - 控制贴图偏移，默认 `(0, 0)`。
+- `SampleCountX` / `SampleCountY`
+  - 控制贴图近似积分的网格采样数。
+  - 默认 `2 x 2`。
+  - 当前版本最大限制为 `2 x 2`，用于控制片元着色器开销。
+
+### 使用步骤
+
+1. 在场景中确保 `LTCLightGlobals` 已正确指定 LTC LUT 贴图。
+2. 选中带有 `LTCAreaLight` 的对象。
+3. 给 `EmissionTexture` 指定一张高对比度或彩色贴图。
+4. 视需要调整 `TextureScale` 和 `TextureOffset`，控制图案分布。
+5. 调整 `SampleCountX` 和 `SampleCountY`，在质量与性能之间取平衡。
+
+### 已知限制
+
+- 当前版本只规划并实现发光贴图对实际打光的影响，不包含单独的可见发光面板渲染。
+- 当前版本不单独使用贴图 alpha 通道。
+- 当前版本不覆盖 URP、HDRP 或前向渲染路径。

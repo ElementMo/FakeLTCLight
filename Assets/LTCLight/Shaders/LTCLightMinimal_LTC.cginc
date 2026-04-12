@@ -161,4 +161,34 @@ float LTCLight_EvaluateIntensity(float3 Lw0, float3 Lw1, float3 Lw2, float3 Lw3,
     return abs(sum);
 }
 
+float3 LTCLight_Bilerp(float3 v0, float3 v1, float3 v2, float3 v3, float2 uv)
+{
+    float3 left = lerp(v0, v1, uv.y);
+    float3 right = lerp(v2, v3, uv.y);
+    return lerp(left, right, uv.x);
+}
+
+float2 LTCLight_TransformUV(float2 uv, float4 st)
+{
+    return uv * st.xy + st.zw;
+}
+
+void LTCLight_BuildSubRect(
+    float3 v0,
+    float3 v1,
+    float3 v2,
+    float3 v3,
+    float2 uvMin,
+    float2 uvMax,
+    out float3 outV0,
+    out float3 outV1,
+    out float3 outV2,
+    out float3 outV3)
+{
+    outV0 = LTCLight_Bilerp(v0, v1, v2, v3, float2(uvMin.x, uvMin.y));
+    outV1 = LTCLight_Bilerp(v0, v1, v2, v3, float2(uvMin.x, uvMax.y));
+    outV2 = LTCLight_Bilerp(v0, v1, v2, v3, float2(uvMax.x, uvMin.y));
+    outV3 = LTCLight_Bilerp(v0, v1, v2, v3, float2(uvMax.x, uvMax.y));
+}
+
 #endif
