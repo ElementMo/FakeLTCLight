@@ -28,8 +28,8 @@
 
 ### 使用步骤
 
-1. 在场景中确保 `LTCLightGlobals` 已正确指定 LTC LUT 贴图。
-2. 选中带有 `LTCAreaLight` 的对象。
+1. 选中带有 `LTCAreaLight` 的对象。
+2. 确认 `LutMat` / `LutMag` 已被正确赋值（新建组件时会在 Editor 自动搜索并填充；也可手动指定）。
 3. 给 `EmissionTexture` 指定一张高对比度或彩色贴图。
 4. 视需要调整 `TextureScale` 和 `TextureOffset`，控制图案分布。
 5. 调整 `SampleCountX` 和 `SampleCountY`，在质量与性能之间取平衡。

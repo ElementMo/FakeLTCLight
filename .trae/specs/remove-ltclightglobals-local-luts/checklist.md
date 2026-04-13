@@ -1,0 +1,6 @@
+- [x] 不再存在 `LTCLightGlobals` 组件或其 `Shader.SetGlobalTexture` 注入路径
+- [x] `LTCAreaLight`（或等价入口）包含两张 LUT 的序列化字段，并在 Inspector 可见
+- [x] 在 Editor 中首次添加/Reset 组件时会自动从 `Assets/LTCLight/Shaders/` 搜索并填充两张 LUT
+- [x] 渲染提交使用普通材质属性把 LUT 传给 shader；shader 不再依赖全局纹理为空的行为
+- [x] LUT 丢失/未赋值时运行时安全退化：不崩溃、无致命异常
+- [x] `SampleScene` 已迁移且 PlayMode 下无报错，面光效果正常

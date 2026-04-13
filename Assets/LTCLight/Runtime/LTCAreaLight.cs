@@ -20,6 +20,8 @@ namespace LTCLightMinimal
         public Texture2D EmissionTexture;
         public Vector2 TextureScale = Vector2.one;
         public Vector2 TextureOffset = Vector2.zero;
+        public Texture2D LutMat;
+        public Texture2D LutMag;
         [FormerlySerializedAs("SampleCountX")]
         [SerializeField] private int _sampleCountX = 2;
         [FormerlySerializedAs("SampleCountY")]
@@ -53,10 +55,24 @@ namespace LTCLightMinimal
         private static readonly int PropEmissionTex = Shader.PropertyToID("_LTC_EmissionTex");
         private static readonly int PropEmissionTexST = Shader.PropertyToID("_LTC_EmissionTex_ST");
         private static readonly int PropTextureParams = Shader.PropertyToID("_LTC_TextureParams");
+        private static readonly int PropLut1 = Shader.PropertyToID("_Udon_LTCGI_lut1");
+        private static readonly int PropLut2 = Shader.PropertyToID("_Udon_LTCGI_lut2");
+
+        #if UNITY_EDITOR
+        private static Texture2D _cachedLutMat;
+        private static Texture2D _cachedLutMag;
+        #endif
+
+        private void Reset()
+        {
+            ClampSerializedValues();
+            TryAutoAssignLuts();
+        }
 
         private void OnEnable()
         {
             ClampSerializedValues();
+            TryAutoAssignLuts();
             EnsureVolume();
             UpdateVolumeTransform();
             UpdateMaterialProperties();
@@ -91,6 +107,7 @@ namespace LTCLightMinimal
             if (Size.x < 0.0f) Size.x = 0.0f;
             if (Size.y < 0.0f) Size.y = 0.0f;
             ClampSerializedValues();
+            TryAutoAssignLuts();
         }
 
         private void ClampSerializedValues()
@@ -98,6 +115,38 @@ namespace LTCLightMinimal
             SampleCountX = _sampleCountX;
             SampleCountY = _sampleCountY;
         }
+
+        private void TryAutoAssignLuts()
+        {
+            #if UNITY_EDITOR
+            if (LutMat != null && LutMag != null) return;
+
+            if (_cachedLutMat == null) _cachedLutMat = FindLutAsset("ltc_mat_hdr");
+            if (_cachedLutMag == null) _cachedLutMag = FindLutAsset("ltc_mag_hdr");
+
+            if (LutMat == null) LutMat = _cachedLutMat;
+            if (LutMag == null) LutMag = _cachedLutMag;
+            #endif
+        }
+
+        #if UNITY_EDITOR
+        private static Texture2D FindLutAsset(string nameNoExt)
+        {
+            var guids = UnityEditor.AssetDatabase.FindAssets(nameNoExt + " t:Texture2D", new[] { "Assets/LTCLight/Shaders" });
+            if (guids == null || guids.Length <= 0) return null;
+
+            for (var i = 0; i < guids.Length; i++)
+            {
+                var path = UnityEditor.AssetDatabase.GUIDToAssetPath(guids[i]);
+                if (string.IsNullOrEmpty(path)) continue;
+                if (!path.EndsWith(".exr")) continue;
+                if (System.IO.Path.GetFileNameWithoutExtension(path) != nameNoExt) continue;
+                return UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            }
+
+            return UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(UnityEditor.AssetDatabase.GUIDToAssetPath(guids[0]));
+        }
+        #endif
 
         private void EnsureVolume()
         {
@@ -187,6 +236,14 @@ namespace LTCLightMinimal
         {
             if (_volumeRenderer == null) return;
 
+            if (LutMat == null)
+            {
+                _volumeRenderer.enabled = false;
+                return;
+            }
+
+            if (!_volumeRenderer.enabled) _volumeRenderer.enabled = true;
+
             GetLightGeometry(out _, out _, out _, out _, out var v0, out var v1, out var v2, out var v3);
 
             _mpb.Clear();
@@ -196,6 +253,8 @@ namespace LTCLightMinimal
             _mpb.SetVector(PropV3, new Vector4(v3.x, v3.y, v3.z, 1.0f));
             _mpb.SetVector(PropLightColorIntensity, new Vector4(Color.r, Color.g, Color.b, Intensity));
             _mpb.SetVector(PropParams, new Vector4(Range, DoubleSided ? 1.0f : 0.0f, Diffuse ? 1.0f : 0.0f, Specular ? 1.0f : 0.0f));
+            _mpb.SetTexture(PropLut1, LutMat);
+            _mpb.SetTexture(PropLut2, LutMag != null ? LutMag : Texture2D.whiteTexture);
 
             var useEmissionTexture = UseEmissionTexture && EmissionTexture != null;
             _mpb.SetVector(PropEmissionTexST, new Vector4(TextureScale.x, TextureScale.y, TextureOffset.x, TextureOffset.y));
