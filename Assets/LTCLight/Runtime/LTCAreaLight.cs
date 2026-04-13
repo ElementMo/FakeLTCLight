@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEngine.Serialization;
 
-namespace LTCLightMinimal
+namespace LTCLight
 {
     [ExecuteInEditMode]
     public sealed class LTCAreaLight : MonoBehaviour
@@ -173,7 +173,7 @@ namespace LTCLightMinimal
 
             if (_volumeRenderer != null && _materialInstance == null)
             {
-                if (VolumeShader == null) VolumeShader = Shader.Find("LTCLightMinimal/Area Light Volume");
+                if (VolumeShader == null) VolumeShader = Shader.Find("LTCLight/AreaLightVolume");
                 if (VolumeShader != null) _materialInstance = new Material(VolumeShader);
                 if (_materialInstance != null) _volumeRenderer.sharedMaterial = _materialInstance;
             }

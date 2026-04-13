@@ -1,4 +1,4 @@
-Shader "LTCLightMinimal/Area Light Volume"
+Shader "LTCLight/AreaLightVolume"
 {
     Properties
     {
@@ -41,7 +41,7 @@ Shader "LTCLightMinimal/Area Light Volume"
             #include "UnityPBSLighting.cginc"
             #include "AutoLight.cginc"
 
-            #include "LTCLightMinimal_LTC.cginc"
+            #include "LTCLightCore.cginc"
 
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
 

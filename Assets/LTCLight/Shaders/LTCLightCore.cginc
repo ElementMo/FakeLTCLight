@@ -1,5 +1,5 @@
-#ifndef LTC_LIGHT_MINIMAL_INCLUDED
-#define LTC_LIGHT_MINIMAL_INCLUDED
+#ifndef LTC_LIGHT_INCLUDED
+#define LTC_LIGHT_INCLUDED
 
 SamplerState sampler_LTCGI_trilinear_clamp_sampler;
 #define LTCGI_SAMPLER sampler_LTCGI_trilinear_clamp_sampler

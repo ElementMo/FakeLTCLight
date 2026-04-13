@@ -1,4 +1,5 @@
-using LTCLightMinimal;
+#if UNITY_EDITOR
+using LTCLight;
 using UnityEditor;
 using UnityEngine;
 
@@ -74,3 +75,4 @@ public sealed class LTCAreaLightEditor : Editor
         return Mathf.Max(0.25f, Mathf.Min(_light.Range, Mathf.Max(_light.Size.x, _light.Size.y) * 0.5f));
     }
 }
+#endif
