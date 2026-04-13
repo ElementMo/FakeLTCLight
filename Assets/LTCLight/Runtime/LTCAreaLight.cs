@@ -1,12 +1,10 @@
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace LTCLight
 {
     [ExecuteInEditMode]
     public sealed class LTCAreaLight : MonoBehaviour
     {
-        private const int MaxSampleCount = 2;
         private const float MinRange = 0.01f;
 
         public Vector2 Size = new Vector2(1.0f, 1.0f);
@@ -16,28 +14,8 @@ namespace LTCLight
         public bool DoubleSided;
         public bool Diffuse = true;
         public bool Specular = true;
-        public bool UseEmissionTexture = true;
-        public Texture2D EmissionTexture;
-        public Vector2 TextureScale = Vector2.one;
-        public Vector2 TextureOffset = Vector2.zero;
         public Texture2D LutMat;
         public Texture2D LutMag;
-        [FormerlySerializedAs("SampleCountX")]
-        [SerializeField] private int _sampleCountX = 2;
-        [FormerlySerializedAs("SampleCountY")]
-        [SerializeField] private int _sampleCountY = 2;
-
-        public int SampleCountX
-        {
-            get => _sampleCountX;
-            set => _sampleCountX = Mathf.Clamp(value, 1, MaxSampleCount);
-        }
-
-        public int SampleCountY
-        {
-            get => _sampleCountY;
-            set => _sampleCountY = Mathf.Clamp(value, 1, MaxSampleCount);
-        }
 
         public Shader VolumeShader;
 
@@ -52,9 +30,6 @@ namespace LTCLight
         private static readonly int PropV3 = Shader.PropertyToID("_LTC_V3");
         private static readonly int PropLightColorIntensity = Shader.PropertyToID("_LTC_LightColorIntensity");
         private static readonly int PropParams = Shader.PropertyToID("_LTC_Params");
-        private static readonly int PropEmissionTex = Shader.PropertyToID("_LTC_EmissionTex");
-        private static readonly int PropEmissionTexST = Shader.PropertyToID("_LTC_EmissionTex_ST");
-        private static readonly int PropTextureParams = Shader.PropertyToID("_LTC_TextureParams");
         private static readonly int PropLut1 = Shader.PropertyToID("_Udon_LTCGI_lut1");
         private static readonly int PropLut2 = Shader.PropertyToID("_Udon_LTCGI_lut2");
 
@@ -65,13 +40,11 @@ namespace LTCLight
 
         private void Reset()
         {
-            ClampSerializedValues();
             TryAutoAssignLuts();
         }
 
         private void OnEnable()
         {
-            ClampSerializedValues();
             TryAutoAssignLuts();
             EnsureVolume();
             UpdateVolumeTransform();
@@ -106,14 +79,7 @@ namespace LTCLight
             if (Range < MinRange) Range = MinRange;
             if (Size.x < 0.0f) Size.x = 0.0f;
             if (Size.y < 0.0f) Size.y = 0.0f;
-            ClampSerializedValues();
             TryAutoAssignLuts();
-        }
-
-        private void ClampSerializedValues()
-        {
-            SampleCountX = _sampleCountX;
-            SampleCountY = _sampleCountY;
         }
 
         private void TryAutoAssignLuts()
@@ -255,14 +221,6 @@ namespace LTCLight
             _mpb.SetVector(PropParams, new Vector4(Range, DoubleSided ? 1.0f : 0.0f, Diffuse ? 1.0f : 0.0f, Specular ? 1.0f : 0.0f));
             _mpb.SetTexture(PropLut1, LutMat);
             _mpb.SetTexture(PropLut2, LutMag != null ? LutMag : Texture2D.whiteTexture);
-
-            var useEmissionTexture = UseEmissionTexture && EmissionTexture != null;
-            _mpb.SetVector(PropEmissionTexST, new Vector4(TextureScale.x, TextureScale.y, TextureOffset.x, TextureOffset.y));
-            _mpb.SetVector(PropTextureParams, new Vector4(useEmissionTexture ? 1.0f : 0.0f, SampleCountX, SampleCountY, 0.0f));
-            if (useEmissionTexture)
-            {
-                _mpb.SetTexture(PropEmissionTex, EmissionTexture);
-            }
 
             _volumeRenderer.SetPropertyBlock(_mpb);
         }

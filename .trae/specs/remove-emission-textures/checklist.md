@@ -1,0 +1,5 @@
+- [x] 运行时代码中不再存在 Emission Textures 的序列化字段、上传逻辑与公共 API 入口（或调用点已同步迁移）
+- [x] `LTCAreaLight.shader`/相关 cginc 中不再存在 Emission Textures 采样代码、宏/常量（含最大采样数）与相关 keyword/变体
+- [x] 示例场景/预制体不再引用 Emission Textures 资源，导入与 PlayMode 无报错/警告洪泛
+- [x] Deferred 路径下 LTC 面光仍能正常渲染（基于基础颜色/强度或等价参数）
+- [x] 最小性能确认：移除后像素着色阶段的贴图采样次数或 GPU 时间对比有明确下降（以任一可用工具记录）

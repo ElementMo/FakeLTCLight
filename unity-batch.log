@@ -1,0 +1,46 @@
+[Licensing::Module] Trying to connect to existing licensing client channel...
+[Licensing::IpcConnector] Successfully connected to the License Client on channel: "LicenseClient-mb.wang" at "2026-04-13T09:03:29.6606148Z"
+[Licensing::Client] Error: Code 10 while verifying Licensing Client signature (process Id: 44348, path: "C:/Program Files/Unity Hub/UnityLicensingClient_V1/Unity.Licensing.Client.exe")
+[Licensing::Module] Error: LicensingClient has failed validation; ignoring
+[Licensing::Client] Handshaking with LicensingClient:
+  Version:                 1.17.4+4293ba1
+  Session Id:              d7036ea91d9743eba00959204d9f1831
+  Correlation Id:          627cc9538b9886ea5ff404145ad0c1ca
+  External correlation Id: 1087413542094740086
+  Machine Id:              xh4qLY3ucfF4sxeYoQGPPWMBmOg=
+[Licensing::Module] Successfully connected to LicensingClient on channel: "LicenseClient-mb.wang" (connect: 0.00s, validation: 0.01s, handshake: 0.08s)
+[Licensing::IpcConnector] Successfully connected to the License Notification on channel: "LicenseClient-mb.wang-notifications" at "2026-04-13T09:03:29.7522447Z"
+[Licensing::Module] Error: Access token is unavailable; failed to update
+[Licensing::Client] Error: Code 500 while processing request (status: Unable to update licenses. Errors: Internal Client Error: An attempt was made to access a socket in a way forbidden by its access permissions. (license.unity3d.com:443),Internal Client Error: An attempt was made to access a socket in a way forbidden by its access permissions. (license.unity3d.com:443))
+[Licensing::Client] Error: Code 500 while updating license in client (status: Unable to update licenses. Errors: Internal Client Error: An attempt was made to access a socket in a way forbidden by its access permissions. (license.unity3d.com:443),Internal Client Error: An attempt was made to access a socket in a way forbidden by its access permissions. (license.unity3d.com:443))
+Built from '2022.3/staging' branch; Version is '2022.3.50f1 (c3db7f8bf9b1) revision 12835711'; Using compiler version '192829333'; Build Type 'Release'
+OS: 'Windows 10  (10.0.19045) 64bit Professional' Language: 'en' Physical Memory: 65445 MB
+[Licensing::Client] Successfully resolved entitlement details
+[Licensing::Module] Serial number assigned to: "F4-Y7WW-BNP5-AP3S-AQKX-XXXX"
+[Licensing::Module] Serial number assigned to: "1374835077334-UnityPersXXXX"
+BatchMode: 1, IsHumanControllingUs: 0, StartBugReporterOnCrash: 0, Is64bit: 1, IsPro: 0
+[Licensing::Client] Successfully resolved entitlement details
+[Licensing::Module] Serial number assigned to: "F4-Y7WW-BNP5-AP3S-AQKX-XXXX"
+[Licensing::Module] Serial number assigned to: "1374835077334-UnityPersXXXX"
+
+COMMAND LINE ARGUMENTS:
+C:\Program Files\Unity\Hub\Editor\2022.3.50f1\Editor\Unity.exe
+-batchmode
+-nographics
+-quit
+-projectPath
+E:\GithubRepo\FakeLTCLight
+-logFile
+E:\GithubRepo\FakeLTCLight\unity-batch.log
+Successfully changed project path to: E:\GithubRepo\FakeLTCLight
+E:/GithubRepo/FakeLTCLight
+It looks like another Unity instance is running with this project open.
+
+Multiple Unity instances cannot open the same project.
+
+Project: E:/GithubRepo/FakeLTCLight
+Fatal Error! It looks like another Unity instance is running with this project open.
+
+Multiple Unity instances cannot open the same project.
+
+Project: E:/GithubRepo/FakeLTCLight
