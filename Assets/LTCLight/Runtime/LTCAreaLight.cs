@@ -1,4 +1,7 @@
 using UnityEngine;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 namespace LTCLight
 {
@@ -6,6 +9,7 @@ namespace LTCLight
     public sealed class LTCAreaLight : MonoBehaviour
     {
         private const float MinRange = 0.01f;
+        private const string DefaultVolumeMaterialPath = "Assets/LTCLight/Shaders/LTCLight_AreaLightVolume.mat";
 
         public Vector2 Size = new Vector2(1.0f, 1.0f);
         public float Range = 5.0f;
@@ -16,8 +20,6 @@ namespace LTCLight
         public bool Specular = true;
         public Texture2D LutMat;
         public Texture2D LutMag;
-
-        public Shader VolumeShader;
 
         public GameObject _volumeObject;
         public MeshRenderer _volumeRenderer;
@@ -40,25 +42,23 @@ namespace LTCLight
 
         private void Reset()
         {
+            TryAutoAssignVolumeMaterial();
             TryAutoAssignLuts();
+            EnsureMaterialLuts();
         }
 
         private void OnEnable()
         {
+            TryAutoAssignVolumeMaterial();
             TryAutoAssignLuts();
             EnsureVolume();
+            EnsureMaterialLuts();
             UpdateVolumeTransform();
             UpdateMaterialProperties();
         }
 
         private void OnDisable()
         {
-            if (_materialInstance != null)
-            {
-                DestroyImmediate(_materialInstance);
-                _materialInstance = null;
-            }
-
             if (_volumeObject != null)
             {
                 DestroyImmediate(_volumeObject);
@@ -70,6 +70,7 @@ namespace LTCLight
         private void LateUpdate()
         {
             EnsureVolume();
+            EnsureMaterialLuts();
             UpdateVolumeTransform();
             UpdateMaterialProperties();
         }
@@ -79,7 +80,50 @@ namespace LTCLight
             if (Range < MinRange) Range = MinRange;
             if (Size.x < 0.0f) Size.x = 0.0f;
             if (Size.y < 0.0f) Size.y = 0.0f;
+            TryAutoAssignVolumeMaterial();
             TryAutoAssignLuts();
+            EnsureMaterialLuts();
+        }
+
+        private void EnsureMaterialLuts()
+        {
+            if (LutMat == null) return;
+
+            var mat = _materialInstance;
+            if (mat == null && _volumeRenderer != null) mat = _volumeRenderer.sharedMaterial;
+            if (mat == null) return;
+
+            var changed = false;
+            if (mat.GetTexture(PropLut1) != LutMat)
+            {
+                mat.SetTexture(PropLut1, LutMat);
+                changed = true;
+            }
+
+            var lutMag = LutMag != null ? LutMag : Texture2D.whiteTexture;
+            if (mat.GetTexture(PropLut2) != lutMag)
+            {
+                mat.SetTexture(PropLut2, lutMag);
+                changed = true;
+            }
+
+            #if UNITY_EDITOR
+            if (changed) EditorUtility.SetDirty(mat);
+            #endif
+        }
+
+        private void TryAutoAssignVolumeMaterial()
+        {
+            #if UNITY_EDITOR
+            if (_materialInstance != null) return;
+
+            _materialInstance = AssetDatabase.LoadAssetAtPath<Material>(DefaultVolumeMaterialPath);
+            if (_materialInstance != null && !_materialInstance.enableInstancing)
+            {
+                _materialInstance.enableInstancing = true;
+                EditorUtility.SetDirty(_materialInstance);
+            }
+            #endif
         }
 
         private void TryAutoAssignLuts()
@@ -137,11 +181,23 @@ namespace LTCLight
                 _volumeRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
             }
 
-            if (_volumeRenderer != null && _materialInstance == null)
+            if (_volumeRenderer != null)
             {
-                if (VolumeShader == null) VolumeShader = Shader.Find("LTCLight/AreaLightVolume");
-                if (VolumeShader != null) _materialInstance = new Material(VolumeShader);
-                if (_materialInstance != null) _volumeRenderer.sharedMaterial = _materialInstance;
+                if (_materialInstance != null)
+                {
+                    if (!_materialInstance.enableInstancing)
+                    {
+                        _materialInstance.enableInstancing = true;
+                        #if UNITY_EDITOR
+                        EditorUtility.SetDirty(_materialInstance);
+                        #endif
+                    }
+                    _volumeRenderer.sharedMaterial = _materialInstance;
+                }
+                else
+                {
+                    _volumeRenderer.enabled = false;
+                }
             }
         }
 
@@ -202,7 +258,7 @@ namespace LTCLight
         {
             if (_volumeRenderer == null) return;
 
-            if (LutMat == null)
+            if (_materialInstance == null)
             {
                 _volumeRenderer.enabled = false;
                 return;
@@ -219,8 +275,6 @@ namespace LTCLight
             _mpb.SetVector(PropV3, new Vector4(v3.x, v3.y, v3.z, 1.0f));
             _mpb.SetVector(PropLightColorIntensity, new Vector4(Color.r, Color.g, Color.b, Intensity));
             _mpb.SetVector(PropParams, new Vector4(Range, DoubleSided ? 1.0f : 0.0f, Diffuse ? 1.0f : 0.0f, Specular ? 1.0f : 0.0f));
-            _mpb.SetTexture(PropLut1, LutMat);
-            _mpb.SetTexture(PropLut2, LutMag != null ? LutMag : Texture2D.whiteTexture);
 
             _volumeRenderer.SetPropertyBlock(_mpb);
         }

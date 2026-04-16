@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEngine;
 
 [CustomEditor(typeof(LTCAreaLight))]
+[CanEditMultipleObjects]
 public sealed class LTCAreaLightEditor : Editor
 {
     private LTCAreaLight _light;

@@ -5,6 +5,8 @@ Shader "LTCLight/AreaLightVolume"
         _StencilRef ("Stencil Ref", Int) = 0
         _StencilReadMask ("Stencil Read Mask", Int) = 255
         [Enum(Always, 8, Equal, 3)] _StencilComp ("Stencil Comp", Float) = 8
+        _Udon_LTCGI_lut1("LUT Mat", 2D) = "white" {}
+        _Udon_LTCGI_lut2("LUT Mag", 2D) = "white" {}
     }
 
     SubShader
@@ -32,6 +34,7 @@ Shader "LTCLight/AreaLightVolume"
             #pragma vertex vert
             #pragma fragment frag
             #pragma target 3.5
+            #pragma multi_compile_instancing
 
             #include "HLSLSupport.cginc"
             #include "UnityShaderVariables.cginc"
@@ -48,12 +51,21 @@ Shader "LTCLight/AreaLightVolume"
             sampler2D _CameraGBufferTexture1;
             sampler2D _CameraGBufferTexture2;
 
-            float4 _LTC_V0;
-            float4 _LTC_V1;
-            float4 _LTC_V2;
-            float4 _LTC_V3;
-            float4 _LTC_LightColorIntensity;
-            float4 _LTC_Params;
+            UNITY_INSTANCING_BUFFER_START(LTCLightProps)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V0)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V1)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V2)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V3)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_LightColorIntensity)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_Params)
+            UNITY_INSTANCING_BUFFER_END(LTCLightProps)
+
+            #define LTCLIGHT_V0 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V0)
+            #define LTCLIGHT_V1 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V1)
+            #define LTCLIGHT_V2 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V2)
+            #define LTCLIGHT_V3 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V3)
+            #define LTCLIGHT_COLOR_INTENSITY UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_LightColorIntensity)
+            #define LTCLIGHT_PARAMS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_Params)
 
             struct appdata
             {
@@ -64,6 +76,7 @@ Shader "LTCLight/AreaLightVolume"
             struct v2f
             {
                 float4 pos : SV_POSITION;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -97,6 +110,7 @@ Shader "LTCLight/AreaLightVolume"
             {
                 v2f o;
                 UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_TRANSFER_INSTANCE_ID(v, o);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.pos = UnityObjectToClipPos(v.vertex);
                 return o;
@@ -104,16 +118,19 @@ Shader "LTCLight/AreaLightVolume"
 
             half4 frag(v2f i) : SV_Target
             {
+                UNITY_SETUP_INSTANCE_ID(i);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float2 uv = i.pos.xy * (_ScreenParams.zw - 1.0);
 
                 float depth01;
                 float3 worldPos = WorldFromDepthTexture(uv, depth01);
                 if (depth01 > 0.999999) return 0;
 
-                float3 lightCenter = (_LTC_V0.xyz + _LTC_V1.xyz + _LTC_V2.xyz + _LTC_V3.xyz) * 0.25;
+                float3 lightCenter = (LTCLIGHT_V0.xyz + LTCLIGHT_V1.xyz + LTCLIGHT_V2.xyz + LTCLIGHT_V3.xyz) * 0.25;
                 float3 toLightCenter = lightCenter - worldPos;
                 float distToCenter = length(toLightCenter);
-                float range = _LTC_Params.x;
+                float range = LTCLIGHT_PARAMS.x;
+                if (distToCenter > range) return 0;
 
                 half4 g0 = tex2D(_CameraGBufferTexture0, uv);
                 half4 g1 = tex2D(_CameraGBufferTexture1, uv);
@@ -154,15 +171,15 @@ Shader "LTCLight/AreaLightVolume"
                 Minv = mul(Minv, identityBrdf);
 
                 float3 Lw[4];
-                Lw[0] = _LTC_V0.xyz - worldPos;
-                Lw[1] = _LTC_V1.xyz - worldPos;
-                Lw[2] = _LTC_V2.xyz - worldPos;
-                Lw[3] = _LTC_V3.xyz - worldPos;
+                Lw[0] = LTCLIGHT_V0.xyz - worldPos;
+                Lw[1] = LTCLIGHT_V1.xyz - worldPos;
+                Lw[2] = LTCLIGHT_V2.xyz - worldPos;
+                Lw[3] = LTCLIGHT_V3.xyz - worldPos;
 
                 float3 screenNorm = cross(Lw[1] - Lw[0], Lw[2] - Lw[0]);
                 float facing = dot(screenNorm, Lw[0]);
                 bool flipWinding = false;
-                if (_LTC_Params.y <= 0.5)
+                if (LTCLIGHT_PARAMS.y <= 0.5)
                 {
                     if (facing < 0) return 0;
                 }
@@ -179,14 +196,14 @@ Shader "LTCLight/AreaLightVolume"
                 }
 
                 float3 outCol = 0;
-                float3 lightColor = _LTC_LightColorIntensity.rgb * _LTC_LightColorIntensity.a;
-                if (_LTC_Params.z > 0.5)
+                float3 lightColor = LTCLIGHT_COLOR_INTENSITY.rgb * LTCLIGHT_COLOR_INTENSITY.a;
+                if (LTCLIGHT_PARAMS.z > 0.5)
                 {
                     float diffIntensity = LTCLight_EvaluateIntensity(Lw[0], Lw[1], Lw[2], Lw[3], identityBrdf);
                     outCol += data.diffuseColor * (diffIntensity * lightColor);
                 }
 
-                if (_LTC_Params.w > 0.5)
+                if (LTCLIGHT_PARAMS.w > 0.5)
                 {
                     float specIntensity = LTCLight_EvaluateIntensity(Lw[0], Lw[1], Lw[2], Lw[3], Minv);
                     outCol += data.specularColor * (specIntensity * lightColor * spec_amp);

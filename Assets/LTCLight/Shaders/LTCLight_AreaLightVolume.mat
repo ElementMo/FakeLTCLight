@@ -1,0 +1,41 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: LTCLight_AreaLightVolume
+  m_Shader: {fileID: 4800000, guid: 8ae0dee48dbbcd54199879c040ec9f85, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 3000
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _Udon_LTCGI_lut1:
+        m_Texture: {fileID: 2800000, guid: 80a9ce0e4ee1143478a000eb73ba0560, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Udon_LTCGI_lut2:
+        m_Texture: {fileID: 2800000, guid: 5a53c5e5628839c4795c6c434004f3ff, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _StencilComp: 8
+    - _StencilReadMask: 255
+    - _StencilRef: 0
+    m_Colors: []
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1
