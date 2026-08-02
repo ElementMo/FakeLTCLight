@@ -20,11 +20,22 @@ namespace LTCLight
         public bool Specular = true;
         public Texture2D LutMat;
         public Texture2D LutMag;
+        public bool UseContainerSdf;
+        [HideInInspector]
+        public Bounds SdfBounds = new Bounds(Vector3.zero, new Vector3(2.0f, 1.5f, 2.0f));
+        public Texture3D ContainerSdf;
+        public MeshFilter InteriorMesh;
+        public Vector3Int SdfResolution = new Vector3Int(32, 32, 32);
+        [Range(-0.05f, 0.2f)]
+        public float SdfBoundaryOffset = 0.02f;
+        [Range(0.0f, 0.2f)]
+        public float SdfSoftEdge = 0.03f;
 
         public GameObject _volumeObject;
         public MeshRenderer _volumeRenderer;
         public MaterialPropertyBlock _mpb;
         public Material _materialInstance;
+        private bool _volumeIsCube;
 
         private static readonly int PropV0 = Shader.PropertyToID("_LTC_V0");
         private static readonly int PropV1 = Shader.PropertyToID("_LTC_V1");
@@ -34,6 +45,10 @@ namespace LTCLight
         private static readonly int PropParams = Shader.PropertyToID("_LTC_Params");
         private static readonly int PropLut1 = Shader.PropertyToID("_Udon_LTCGI_lut1");
         private static readonly int PropLut2 = Shader.PropertyToID("_Udon_LTCGI_lut2");
+        private static readonly int PropSdfTex = Shader.PropertyToID("_LTC_SdfTex");
+        private static readonly int PropSdfMin = Shader.PropertyToID("_LTC_SdfMin");
+        private static readonly int PropSdfInvSize = Shader.PropertyToID("_LTC_SdfInvSize");
+        private static readonly int PropSdfParams = Shader.PropertyToID("_LTC_SdfParams");
 
         #if UNITY_EDITOR
         private static Texture2D _cachedLutMat;
@@ -162,10 +177,19 @@ namespace LTCLight
         {
             if (_mpb == null) _mpb = new MaterialPropertyBlock();
 
+            var needCube = UseContainerSdf && ContainerSdf != null;
+            if (_volumeObject != null && _volumeIsCube != needCube)
+            {
+                DestroyImmediate(_volumeObject);
+                _volumeObject = null;
+                _volumeRenderer = null;
+            }
+
             if (_volumeObject == null)
             {
-                _volumeObject = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                _volumeObject = GameObject.CreatePrimitive(needCube ? PrimitiveType.Cube : PrimitiveType.Sphere);
                 _volumeObject.name = "LTCAreaLightVolume";
+                _volumeIsCube = needCube;
                 _volumeObject.transform.SetParent(transform, false);
                 _volumeObject.transform.localPosition = Vector3.zero;
                 _volumeObject.transform.localRotation = Quaternion.identity;
@@ -205,8 +229,21 @@ namespace LTCLight
         {
             if (_volumeObject == null) return;
 
-            var diameter = Range * 2.0f;
-            _volumeObject.transform.localScale = new Vector3(diameter, diameter, diameter);
+            if (UseContainerSdf && ContainerSdf != null)
+            {
+                _volumeObject.transform.SetParent(null, false);
+                _volumeObject.transform.position = SdfBounds.center;
+                _volumeObject.transform.rotation = Quaternion.identity;
+                _volumeObject.transform.localScale = Vector3.Max(SdfBounds.size, Vector3.one * 0.001f);
+            }
+            else
+            {
+                _volumeObject.transform.SetParent(transform, false);
+                _volumeObject.transform.localPosition = Vector3.zero;
+                _volumeObject.transform.localRotation = Quaternion.identity;
+                var diameter = Range * 2.0f;
+                _volumeObject.transform.localScale = new Vector3(diameter, diameter, diameter);
+            }
         }
 
         public void GetLightGeometry(
@@ -252,6 +289,12 @@ namespace LTCLight
             rangeColor.a = 1.0f;
             Gizmos.color = rangeColor;
             Gizmos.DrawWireSphere(center, Range);
+
+            if (UseContainerSdf)
+            {
+                Gizmos.color = new Color(1.0f, 0.6f, 0.0f, 0.9f);
+                Gizmos.DrawWireCube(SdfBounds.center, SdfBounds.size);
+            }
         }
 
         private void UpdateMaterialProperties()
@@ -275,6 +318,23 @@ namespace LTCLight
             _mpb.SetVector(PropV3, new Vector4(v3.x, v3.y, v3.z, 1.0f));
             _mpb.SetVector(PropLightColorIntensity, new Vector4(Color.r, Color.g, Color.b, Intensity));
             _mpb.SetVector(PropParams, new Vector4(Range, DoubleSided ? 1.0f : 0.0f, Diffuse ? 1.0f : 0.0f, Specular ? 1.0f : 0.0f));
+
+            var sdfEnabled = UseContainerSdf && ContainerSdf != null;
+            if (sdfEnabled)
+            {
+                var b = SdfBounds;
+                var size = Vector3.Max(b.size, Vector3.one * 0.001f);
+                _mpb.SetVector(PropSdfMin, new Vector4(b.min.x, b.min.y, b.min.z, 0.0f));
+                _mpb.SetVector(PropSdfInvSize, new Vector4(1.0f / size.x, 1.0f / size.y, 1.0f / size.z, 0.0f));
+                _mpb.SetVector(PropSdfParams, new Vector4(1.0f, SdfBoundaryOffset, SdfSoftEdge, 0.0f));
+                _mpb.SetTexture(PropSdfTex, ContainerSdf);
+            }
+            else
+            {
+                _mpb.SetVector(PropSdfMin, Vector4.zero);
+                _mpb.SetVector(PropSdfInvSize, Vector4.zero);
+                _mpb.SetVector(PropSdfParams, Vector4.zero);
+            }
 
             _volumeRenderer.SetPropertyBlock(_mpb);
         }

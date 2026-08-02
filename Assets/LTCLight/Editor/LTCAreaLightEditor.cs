@@ -42,6 +42,61 @@ public sealed class LTCAreaLightEditor : Editor
             _light.Range = Mathf.Max(0.01f, newRange);
             EditorUtility.SetDirty(_light);
         }
+
+        if (_light.UseContainerSdf)
+        {
+            Handles.color = new Color(1.0f, 0.6f, 0.0f, 0.9f);
+            Handles.DrawWireCube(_light.SdfBounds.center, _light.SdfBounds.size);
+        }
+    }
+
+    public override void OnInspectorGUI()
+    {
+        DrawDefaultInspector();
+
+        if (targets == null || targets.Length == 0) return;
+        var anySdf = false;
+        for (var i = 0; i < targets.Length; i++)
+        {
+            var l = (LTCAreaLight)targets[i];
+            if (l.UseContainerSdf)
+            {
+                anySdf = true;
+                break;
+            }
+        }
+        if (!anySdf) return;
+
+        EditorGUILayout.Space();
+        EditorGUILayout.LabelField("Container SDF", EditorStyles.boldLabel);
+
+        var first = (LTCAreaLight)target;
+        if (first.UseContainerSdf && first.ContainerSdf == null)
+        {
+            EditorGUILayout.HelpBox(
+                "尚未烘焙 SDF（Container SDF 为空）。勾选后灯光暂时保持球形行为，体积仍跟随灯光；" +
+                "点击下面的按钮完成烘焙后，光照才会被约束到容器内部。",
+                MessageType.Warning);
+        }
+
+        if (GUILayout.Button("Bake Container SDF"))
+        {
+            for (var i = 0; i < targets.Length; i++)
+            {
+                var l = (LTCAreaLight)targets[i];
+                if (l.UseContainerSdf) LTCAreaLightSdfBaker.Bake(l);
+            }
+        }
+
+        if (first.ContainerSdf != null)
+        {
+            EditorGUILayout.ObjectField("Baked SDF", first.ContainerSdf, typeof(Texture3D), false);
+            EditorGUILayout.HelpBox(
+                "SDF grid = Interior Mesh 的世界包围盒（烘焙时自动计算）。\n" +
+                "开口侧必须与包围盒的一个面齐平；容器或网格移动/变形后请重新烘焙（体积位置由烘焙结果决定，不可手动拖动）。\n" +
+                "SdfBoundaryOffset：把点亮边界向外推（修正内壁对齐，负值向里收）；SdfSoftEdge：边界软过渡宽度。两者运行时即时生效，无需重新烘焙。",
+                MessageType.None);
+        }
     }
 
     private void DrawSizeHandle(Vector3 localAxis, string undoName, System.Action<float> applyValue)

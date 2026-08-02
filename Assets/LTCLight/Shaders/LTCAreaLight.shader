@@ -51,6 +51,9 @@ Shader "LTCLight/AreaLightVolume"
             sampler2D _CameraGBufferTexture1;
             sampler2D _CameraGBufferTexture2;
 
+            Texture3D<float4> _LTC_SdfTex;
+            SamplerState sampler_LTC_SdfTex;
+
             UNITY_INSTANCING_BUFFER_START(LTCLightProps)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V0)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V1)
@@ -58,6 +61,9 @@ Shader "LTCLight/AreaLightVolume"
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V3)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_LightColorIntensity)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_Params)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_SdfMin)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_SdfInvSize)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_SdfParams)
             UNITY_INSTANCING_BUFFER_END(LTCLightProps)
 
             #define LTCLIGHT_V0 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V0)
@@ -66,6 +72,9 @@ Shader "LTCLight/AreaLightVolume"
             #define LTCLIGHT_V3 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V3)
             #define LTCLIGHT_COLOR_INTENSITY UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_LightColorIntensity)
             #define LTCLIGHT_PARAMS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_Params)
+            #define LTCLIGHT_SDF_MIN UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_SdfMin)
+            #define LTCLIGHT_SDF_INVSIZE UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_SdfInvSize)
+            #define LTCLIGHT_SDF_PARAMS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_SdfParams)
 
             struct appdata
             {
@@ -126,11 +135,24 @@ Shader "LTCLight/AreaLightVolume"
                 float3 worldPos = WorldFromDepthTexture(uv, depth01);
                 if (depth01 > 0.999999) return 0;
 
+                float sdfEnabled = LTCLIGHT_SDF_PARAMS.x;
+                float sdfAtt = 1.0;
+                if (sdfEnabled > 0.5)
+                {
+                    float3 sdfUv = (worldPos - LTCLIGHT_SDF_MIN.xyz) * LTCLIGHT_SDF_INVSIZE.xyz;
+                    if (any(sdfUv < 0.0) || any(sdfUv > 1.0)) return 0;
+                    float sdf = _LTC_SdfTex.SampleLevel(sampler_LTC_SdfTex, sdfUv, 0).r;
+                    float sdfOffset = LTCLIGHT_SDF_PARAMS.y;
+                    float sdfSoft = LTCLIGHT_SDF_PARAMS.z;
+                    sdfAtt = 1.0 - smoothstep(sdfOffset, sdfOffset + max(sdfSoft, 1e-4), sdf);
+                    if (sdfAtt <= 0.001) return 0;
+                }
+
                 float3 lightCenter = (LTCLIGHT_V0.xyz + LTCLIGHT_V1.xyz + LTCLIGHT_V2.xyz + LTCLIGHT_V3.xyz) * 0.25;
                 float3 toLightCenter = lightCenter - worldPos;
                 float distToCenter = length(toLightCenter);
                 float range = LTCLIGHT_PARAMS.x;
-                if (distToCenter > range) return 0;
+                if (sdfEnabled < 0.5 && distToCenter > range) return 0;
 
                 half4 g0 = tex2D(_CameraGBufferTexture0, uv);
                 half4 g1 = tex2D(_CameraGBufferTexture1, uv);
@@ -210,7 +232,8 @@ Shader "LTCLight/AreaLightVolume"
                 }
 
                 float edgeFalloff = 1 - smoothstep(0, range, distToCenter);
-                return half4(outCol * edgeFalloff, 1);
+                edgeFalloff = lerp(edgeFalloff, 1.0, sdfEnabled);
+                return half4(outCol * edgeFalloff * sdfAtt, 1);
             }
             ENDCG
         }
