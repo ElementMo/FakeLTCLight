@@ -34,19 +34,28 @@ public static class LTCAreaLightSdfBaker
             return false;
         }
 
-        var bounds = GeometryUtility.CalculateBounds(mesh.vertices, meshFilter.transform.localToWorldMatrix);
-        if (bounds.size.x <= 0.0f || bounds.size.y <= 0.0f || bounds.size.z <= 0.0f)
-        {
-            EditorUtility.DisplayDialog("Bake Container SDF", "Interior Mesh 包围盒无效。", "OK");
-            return false;
-        }
+            var baseBounds = GeometryUtility.CalculateBounds(mesh.vertices, meshFilter.transform.localToWorldMatrix);
+            if (baseBounds.size.x <= 0.0f || baseBounds.size.y <= 0.0f || baseBounds.size.z <= 0.0f)
+            {
+                EditorUtility.DisplayDialog("Bake Container SDF", "Interior Mesh 包围盒无效。", "OK");
+                return false;
+            }
 
-        var res = ClampResolution(light.SdfResolution);
-        var nx = res.x;
-        var ny = res.y;
-        var nz = res.z;
-        var cell = new Vector3(bounds.size.x / nx, bounds.size.y / ny, bounds.size.z / nz);
-        var maxDist = bounds.size.magnitude;
+            var res = ClampResolution(light.SdfResolution);
+            var nx = res.x;
+            var ny = res.y;
+            var nz = res.z;
+            var baseCell = new Vector3(baseBounds.size.x / nx, baseBounds.size.y / ny, baseBounds.size.z / nz);
+
+            // Expand the grid on all sides so axis-aligned container surfaces
+            // (floor, walls) no longer sit exactly on a grid face - otherwise
+            // the shader's hard uv-bound rejection flickers on those surfaces.
+            // The opening side gains a matching amount of natural light spill.
+            var padding = Mathf.Max(baseCell.x, Mathf.Max(baseCell.y, baseCell.z)) * Mathf.Max(0, light.SdfGridPadding);
+            var bounds = new Bounds(baseBounds.center, baseBounds.size + Vector3.one * (padding * 2.0f));
+
+            var cell = new Vector3(bounds.size.x / nx, bounds.size.y / ny, bounds.size.z / nz);
+            var maxDist = bounds.size.magnitude;
         var wallThreshold = Mathf.Max(cell.x, Mathf.Max(cell.y, cell.z)) * 0.5f;
         var voxelCount = nx * ny * nz;
 

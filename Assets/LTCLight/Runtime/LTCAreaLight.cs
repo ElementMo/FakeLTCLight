@@ -26,6 +26,8 @@ namespace LTCLight
         public Texture3D ContainerSdf;
         public MeshFilter InteriorMesh;
         public Vector3Int SdfResolution = new Vector3Int(32, 32, 32);
+        [Range(0, 8)]
+        public int SdfGridPadding = 2;
         [Range(-0.05f, 0.2f)]
         public float SdfBoundaryOffset = 0.02f;
         [Range(0.0f, 0.2f)]
