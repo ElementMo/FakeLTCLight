@@ -6,6 +6,13 @@ using UnityEditor;
 
 namespace LTCLight
 {
+    public enum SdfShadowCornerMode
+    {
+        Center = 0,
+        TwoCorners = 1,
+        FourCorners = 2,
+    }
+
     [ExecuteInEditMode]
     public sealed class LTCAreaLight : MonoBehaviour
     {
@@ -37,8 +44,8 @@ namespace LTCLight
         [Range(0.0f, 0.2f)]
         [Tooltip("射线起点沿法线偏移量，用于避免自阴影。")]
         public float SdfShadowBias = 0.02f;
-        [Tooltip("向面光四个角分别采样并平均，阴影更贴近面光；关闭时只向面光中心采样（更快）。")]
-        public bool SdfShadowTraceCorners;
+        [Tooltip("阴影射线角采样模式：Center = 只向面光中心采样（最快）；TwoCorners = 向两个对角采样并平均（折中）；FourCorners = 向四个角采样并平均（最柔和、最贵）。")]
+        public SdfShadowCornerMode SdfShadowCornerMode = SdfShadowCornerMode.FourCorners;
 
         // SDF bake box.
         [Tooltip("框选烘焙的世界空间范围，可在 Scene 视图中直接拖拽调整。")]
@@ -339,7 +346,7 @@ namespace LTCLight
                 _mpb.SetVector(PropShadowSdfMin, new Vector4(b.min.x, b.min.y, b.min.z, 0.0f));
                 _mpb.SetVector(PropShadowSdfInvSize, new Vector4(1.0f / size.x, 1.0f / size.y, 1.0f / size.z, 0.0f));
                 _mpb.SetVector(PropShadowParams, new Vector4(1.0f, SdfShadowSoftness, SdfShadowBias, SdfShadowSteps));
-                _mpb.SetFloat(PropShadowCorners, SdfShadowTraceCorners ? 1.0f : 0.0f);
+                _mpb.SetFloat(PropShadowCorners, (float)SdfShadowCornerMode);
                 _mpb.SetTexture(PropShadowSdfTex, ShadowSdf);
             }
             else

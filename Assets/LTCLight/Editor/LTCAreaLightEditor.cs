@@ -96,7 +96,7 @@ public sealed class LTCAreaLightEditor : Editor
             EditorGUILayout.HelpBox(
                 "阴影 SDF 为无符号距离场，运行时对每个受光像素做均匀固定步长采样。\n" +
                 "SdfShadowSteps：每根射线的采样数；SdfShadowSoftness：软阴影系数（越大越硬）；" +
-                "SdfShadowBias：自阴影偏移；SdfShadowTraceCorners：向面光四角各采样一次并平均（更软、更贵）。",
+                "SdfShadowBias：自阴影偏移；SdfShadowCornerMode：阴影角采样模式（Center/TwoCorners/FourCorners，四角最柔和最贵）。",
                 MessageType.None);
         }
 

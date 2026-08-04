@@ -301,7 +301,7 @@ Shader "LTCLight/AreaLightVolume"
                     float bias = LTCLIGHT_SHADOW_PARAMS.z;
                     float steps = LTCLIGHT_SHADOW_PARAMS.w;
                     float shadowAtt;
-                    if (LTCLIGHT_SHADOW_CORNERS > 0.5)
+                    if (LTCLIGHT_SHADOW_CORNERS > 1.5)
                     {
                         shadowAtt = 0.0;
                         shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V0.xyz, k, bias, steps);
@@ -309,6 +309,15 @@ Shader "LTCLight/AreaLightVolume"
                         shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V2.xyz, k, bias, steps);
                         shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V3.xyz, k, bias, steps);
                         shadowAtt *= 0.25;
+                    }
+                    else if (LTCLIGHT_SHADOW_CORNERS > 0.5)
+                    {
+                        // Two diagonal corners: their average has the same
+                        // centroid as the full quad, so the penumbra stays
+                        // close to the 4-corner result at half the cost.
+                        shadowAtt = 0.5 * (
+                            LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V0.xyz, k, bias, steps)
+                            + LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V3.xyz, k, bias, steps));
                     }
                     else
                     {

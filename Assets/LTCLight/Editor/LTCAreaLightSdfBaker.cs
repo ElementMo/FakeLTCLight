@@ -272,19 +272,25 @@ public static class LTCAreaLightSdfBaker
             // Signed distance: negative inside solid occluders (if SdfBakeSolid
             // is on), positive everywhere else. The runtime shader treats
             // near-zero / negative samples as full occlusion.
-            var colors = new Color[voxelCount];
+            // Single-channel half float: the shader only samples .r, so RHalf
+            // (2 bytes/voxel) keeps trilinear fetches cache-friendly instead
+            // of RGBAHalf (8 bytes/voxel). SetPixelData expects raw data in
+            // the texture's exact byte layout, so each value must be encoded
+            // to its 16-bit half bit pattern (float[] would be 4 bytes per
+            // element and scramble the texels).
+            var values = new ushort[voxelCount];
             for (var v = 0; v < voxelCount; v++)
             {
                 var d = Mathf.Min(dist[v], maxDist);
-                colors[v] = new Color(inside != null && inside[v] ? -d : d, 0.0f, 0.0f, 1.0f);
+                values[v] = Mathf.FloatToHalf(inside != null && inside[v] ? -d : d);
             }
 
             var res = ClampResolution(light.SdfResolution);
-            var tex = new Texture3D(res.x, res.y, res.z, TextureFormat.RGBAHalf, false);
+            var tex = new Texture3D(res.x, res.y, res.z, TextureFormat.RHalf, false);
             tex.name = "ShadowSDF_" + light.gameObject.name;
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Trilinear;
-            tex.SetPixels(colors);
+            tex.SetPixelData(values, 0);
             tex.Apply(false);
 
             if (!AssetDatabase.IsValidFolder(SdfFolder))

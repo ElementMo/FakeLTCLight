@@ -47,8 +47,9 @@
 - `SdfShadowSteps`：每根射线的采样数，越多越完整、越贵。
 - `SdfShadowSoftness`：软阴影系数 k，越大阴影越硬、半影越窄。
 - `SdfShadowBias`：采样起点沿法线偏移量，用于避免自阴影。
-- `SdfShadowTraceCorners`：向面光四个角各采样一次并平均（更软、更贵）；
-  关闭时只向面光中心采样。
+- `SdfShadowCornerMode`：阴影射线角采样模式——Center（只向面光中心采样，
+  最快）、TwoCorners（向两个对角采样并平均，折中）、FourCorners（向四个角
+  采样并平均，最柔和、最贵）。
 - `SdfBakeIncludeIntersecting`：true = Renderer 包围盒与烘焙框相交即纳入；
   false = 必须完全位于框内。
 
@@ -56,6 +57,8 @@
 
 - 烘焙框建议覆盖“遮挡物 + 遮挡物到受光区域之间的空间”；射线一旦离开网格，
   剩余路径会被视为无遮挡。
+- SDF 烘焙为单通道半精度（RHalf）纹理，每体素 2 字节；运行时只采样 R 通道，
+  三线性采样的缓存占用比 RGBAHalf 小 4 倍，烘焙体积也更小。
 - 移动/变形遮挡物后需要重新烘焙。
 - `SkinnedMeshRenderer` 按绑定姿势（bind pose）网格参与烘焙，动画变形不会
   反映在 SDF 中。
