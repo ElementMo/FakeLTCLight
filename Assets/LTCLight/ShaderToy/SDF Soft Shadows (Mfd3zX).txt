@@ -1,0 +1,476 @@
+// SDF Soft Shadows - sjarod
+// 2024
+// demo to illustrate ray marching rendering with soft shadows (based on Simple Ray Marcher - sjarod)
+
+
+
+
+
+// ray marching constants
+
+// minimal distance between ray and hit
+#define PRECISION 0.01
+// maximal ray length
+#define MAX_RAY_LENGTH 99.0
+// maximum ray step number
+#define SAMPLES 99
+// epsilon used for normals
+#define EPSILON 0.01
+
+// lighting constants
+
+// maximum virtual shadow volumes step number
+#define VSV_SAMPLES 50
+// participating media density
+#define VARIABLE_DENSITY 1
+// directional light or point light
+#define DIRECTIONAL 0
+
+
+
+
+
+
+
+// constant variables
+
+
+// general variables
+
+
+// division by 0 will return infinity
+// 1.0 / 0.0 = +infinity
+// -1.0 / 0.0 = -infinity
+// may be undefined behaviour in older versions of OpenGL
+
+float pinf = 1.0 / 0.0;
+float ninf = -1.0 / 0.0;
+
+// pi with 50 digit
+float pi = 3.1415926535897932384626433832795028841971693993751;
+
+
+
+// volumetric lighting constants
+
+
+// media's absorption coefficient
+float ka = 0.01;
+// media's scattering coefficient
+float ks = 0.01;
+
+// light's emitted radiance (intensity)
+float i0 = 999.0;
+
+
+
+
+
+
+
+// structures
+
+struct RayHit
+{
+    // distance from eye to surface
+    float ds;
+    // pixel world position (fragment 3D position)
+    vec3 pp;
+    // normal
+    vec3 n;
+    // hit object id
+    int id;
+};
+
+
+
+
+
+
+// signed distance functions
+// https://iquilezles.org/articles/distfunctions/
+
+float sdfSphere(vec3 v, float r)
+{
+    return length(v) - r;
+}
+
+float sdfBox(vec3 v, vec3 d)
+{
+    vec3 q = abs(v) - d;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float sdfTorus(vec3 v, vec2 t)
+{
+    vec2 q = vec2(length(v.xz) - t.x, v.y);
+    return length(q) - t.y;
+}
+
+float sdfPlane(vec3 v, vec3 n, float h)
+{
+    return dot(v, normalize(n)) + h;
+}
+
+float sdfBoxFrame(vec3 v, vec3 b, float e)
+{
+    v = abs(v) - b;
+    vec3 q = abs(v + e) - e;
+    return min(min(
+    length(max(vec3(v.x, q.y, q.z),0.0)) + min(max(v.x, max(q.y, q.z)), 0.0),
+    length(max(vec3(q.x, v.y, q.z),0.0)) + min(max(q.x, max(v.y, q.z)), 0.0)),
+    length(max(vec3(q.x, q.y, v.z),0.0)) + min(max(q.x, max(q.y, v.z)), 0.0));
+}
+
+
+
+
+
+
+
+
+
+// mathematics
+
+mat3 lookAt(in vec3 eye, in vec3 at, in vec3 up)
+{
+    vec3 z = normalize(at - eye);
+    vec3 x = normalize(cross(z, up));
+    vec3 y = cross(x, z);
+    
+    return mat3(x, y, z);
+}
+
+// integration from 2 points
+// https://stackoverflow.com/a/2982197
+float integration(float x0, float y0, float x1, float y1)
+{
+    return (y0 + y1) / 2.0 * (x1 - x0);
+}
+
+
+
+
+
+
+
+
+
+
+// lighting
+
+// get light position
+vec3 light0()
+{
+    float lightRotationSpeed = 0.0;
+    vec3 lightPos = vec3(sin(iTime * lightRotationSpeed) * 4.0,
+                        cos(iTime * lightRotationSpeed) * 4.0,
+                        cos(iTime * lightRotationSpeed) * 4.0);
+                        
+    return lightPos;
+}
+
+// light direction (for calculations)
+// xyz : vec3, w : vector length
+vec4 l(vec3 lightPos, vec3 pp)
+{
+#if DIRECTIONAL
+    return vec4(normalize(lightPos), length(lightPos - pp));
+#else
+    return vec4(normalize(lightPos - pp), length(lightPos - pp));
+#endif
+}
+
+// ds : distance from eye to surface
+vec3 attenuation(vec3 Ls, float ds)
+{    
+    return Ls * exp(-(ka + ks) * ds);
+}
+
+// phase functions
+
+// https://www.researchgate.net/publication/229643454_A_scattering_phase_function_for_ice_cloud_Tests_of_applicability_using_aircraft_and_satellite_multi-angle_multi-wavelength_radiance_measurements_of_cirrus
+float p1(float theta, float g)
+{
+    return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cos(theta), 1.5);
+}
+
+float p2(float theta)
+{
+    return 1.0 - cos(theta) * cos(theta);
+}
+
+// simplification of phase function
+float f(float u, float v)
+{
+    float x0 = 0.0;
+    float y0 = exp(-u * tan(x0));
+    float x1 = v;
+    float y1 = exp(-u * tan(x1));
+    return integration(x0, y0, x1, y1);
+}
+
+// https://cwyman.org/papers/irt08_volShadows.pdf
+// ds : distance from eye to surface
+float scatteringVariableDensity(vec3 camPos, vec3 rayDir, float ds)
+{
+    vec4 L = l(light0(), camPos);
+    vec3 eyeToLight = L.xyz;
+    float dl = L.w;
+    // angle between the view ray and the vector from eye to light
+    float gamma = acos(dot(rayDir, normalize(eyeToLight)));
+    
+    
+    float A0 = (ks * exp(-ks * dl * cos(gamma))) / (2.0 * pi * dl * sin(gamma));
+    float A1 = ks * dl * sin(gamma);
+    float A2 = (pi / 4.0) + (0.5 * atan((ds - dl * cos(gamma)) / (dl * sin(gamma))));
+    
+    return i0 * A0 * (f(A1, A2) - f(A1, gamma / 2.0));
+}
+
+// https://fvcaputo.github.io/2017/05/02/ray-marching.html
+// https://github.com/fvcaputo/raytracer/blob/master/world.h#L395
+float scatteringConstantDensity(int delta)
+{
+    float theta = 1.0;
+    float g = 1.0;
+    float l = 0.0;
+    for (int i = 0; i < delta; ++i)
+    {
+        l += (p1(theta, g) + p2(theta)) / (ka + ks) * i0 * (1.0 - exp(-(ka + ks) * float(i)));
+    }
+    
+    return l / float(delta);
+}
+
+float sceneSDF(out int hitID, in vec3 rayPos);
+
+float softShadow(vec3 pp, vec3 n, vec3 lightDir)
+{
+    // ray origin
+    vec3 ro = pp + n * PRECISION * 2.0;
+    // ray direction
+    vec3 rd = lightDir;
+    
+    // https://iquilezles.org/articles/rmshadows/
+    float mint = 0.01;
+    float maxt = MAX_RAY_LENGTH;
+    float k = 8.0;
+    
+    float res = 1.0;
+    float t = mint;
+    for(int i = 0; i < 256 && t < maxt; ++i)
+    {
+        int discardable = -1;
+        float h = sceneSDF(discardable, ro + rd * t);
+        if (h < 0.001)
+            return 0.0;
+        res = min(res, k * h / t);
+        t += h;
+    }
+    return res;
+}
+
+float scatteringShadowVolume(vec3 camPos, vec3 rayDir, vec3 pp, vec3 n)
+{
+    vec3 p = camPos;
+    float march = min(length(pp - p) / float(VSV_SAMPLES), 1.0); // minimum step is 1.0
+    // scattering delta
+    float delta = 1.0 / float(VSV_SAMPLES);
+    float Ssctr = 1.0; // scattering inside shadows ("virtual shadow volumes")
+    // TODO : optimize
+    for (int i = 0; i < VSV_SAMPLES - 1; ++i) // double ray marching, do not iterate to last sample (collision with object)
+    {
+        p += rayDir * march;
+        Ssctr -= delta * (1.0 - softShadow(p, n, l(light0(), p).xyz));
+    }
+    
+    return Ssctr;
+}
+
+
+
+
+
+
+
+
+
+// scene
+
+// overwrites a sdf and an ID if relevant
+// TODO : upgrade
+void minSDF(out float sdf1, out int id1, in float sdf2, in int id2)
+{
+    if (sdf1 < sdf2)
+    {
+        return;
+    }
+    else
+    {
+        sdf1 = sdf2;
+        id1 = id2;
+    }
+}
+
+float sceneSDF(out int hitID, in vec3 rayPos)
+{
+    // SDFs
+    
+    hitID = -1;
+    
+    float sdf = pinf;
+    minSDF(sdf, hitID, sdfSphere(rayPos - vec3(-2.5, 0.0, 0.0), 1.0), 0);
+    minSDF(sdf, hitID, sdfBox(rayPos - vec3(0.0), vec3(0.7)), 1);
+    minSDF(sdf, hitID, sdfTorus(rayPos - vec3(2.5, 0.0, 0.0), vec2(0.7, 0.3)), 2);
+    // TODO : add checker texture on plane
+    minSDF(sdf, hitID, sdfPlane(rayPos - vec3(0.0), vec3(0.0, 1.0, 0.0), 0.5), 3);
+    minSDF(sdf, hitID, sdfBoxFrame(rayPos - vec3(0.0, 2, 0.0), vec3(0.7), 0.1), 4);
+    
+    return sdf;
+}
+
+vec3 sceneNormal(vec3 rayPos)
+{
+    int discardable;
+    
+    vec2 k = vec2(1.0, -1.0);
+    vec3 a = k.xyy * sceneSDF(discardable, rayPos + k.xyy * EPSILON);
+    vec3 b = k.yxy * sceneSDF(discardable, rayPos + k.yxy * EPSILON);
+    vec3 c = k.yyx * sceneSDF(discardable, rayPos + k.yyx * EPSILON);
+    vec3 d = k.xxx * sceneSDF(discardable, rayPos + k.xxx * EPSILON);
+    
+    return normalize(a + b + c + d);
+}
+
+vec3 sceneColor(RayHit hitResult, vec3 camPos, vec3 rayDir)
+{
+    vec3 color = vec3(0.2);
+    vec3 emissive = vec3(0.0);
+    switch (hitResult.id)
+    {
+    case 0:
+        color = vec3(1.0, 0.0, 0.0);
+        break;
+    case 1:
+        color = vec3(0.0, 1.0, 0.0);
+        break;
+    case 2:
+        color = vec3(0.0, 0.0, 1.0);
+        break;
+    case 3:
+        color = vec3(1.0);
+        break;
+    case 4:
+        color = vec3(1.0, 0.0, 1.0);
+        break;
+    default:
+        emissive = vec3(1.0);
+        break;
+    }
+    
+    
+    
+    vec3 L = l(light0(), hitResult.pp).xyz;
+    vec3 V = normalize(camPos - hitResult.pp);
+    vec3 N = hitResult.n;
+    //vec3 H = normalize(L + V);
+    vec3 R = reflect(-L, N);
+    
+    
+    float shininess = 99.0;
+    
+    vec3 ambient = color * 0.1;
+    vec3 diffuse = color * max(dot(L, N), 0.0);
+    vec3 specular = color * pow(max(dot(R, V), 0.0), shininess / 4.0);
+    
+    vec3 Ls = ambient + (diffuse + specular) * softShadow(hitResult.pp, N, L) + emissive;
+    
+    
+    vec3 Lattn = attenuation(Ls, hitResult.ds);
+#if VARIABLE_DENSITY
+    float Lsctr = scatteringVariableDensity(camPos, rayDir, hitResult.ds);
+#else
+    float Lsctr = scatteringConstantDensity(3);
+#endif
+    
+    float Ssctr = scatteringShadowVolume(camPos, rayDir, hitResult.pp, N);
+    
+    return Lattn + Lsctr * Ssctr;
+}
+
+
+
+
+
+
+
+
+
+
+// ray marching
+
+RayHit rayMarch(in vec3 camPos, in vec3 rayDir)
+{
+    // closest distance to surface
+    float closest = pinf;
+    // distance traveled by the ray
+    float d = 0.0;
+    
+    
+    // ds default value is max
+    RayHit result = RayHit(MAX_RAY_LENGTH, vec3(0.0), vec3(0.0), -1);
+    
+    for (int i = 0; i < SAMPLES; ++i)
+    {
+        if (closest <= PRECISION || d >= MAX_RAY_LENGTH)
+            break;
+            
+        result.pp = camPos + rayDir * d;
+        
+        closest = sceneSDF(result.id, result.pp);
+        d += closest;
+    }
+    
+    if (d < MAX_RAY_LENGTH)
+    {
+        result.ds = d;
+        result.n = sceneNormal(result.pp);
+    }
+    else
+    {
+        result.id = -1;
+    }
+    
+    return result;
+}
+
+
+
+
+
+
+
+
+void mainImage( out vec4 fragColor, in vec2 fragCoord )
+{
+    // pixels
+    vec2 uv = (-iResolution.xy + 2.0 * fragCoord.xy) / iResolution.y;
+    
+    
+    // view transform
+    // camera
+    float rotationSpeed = 0.5;
+    float offset = 9.0; // offset to scene
+    vec3 camPos = vec3(-sin(iTime * rotationSpeed) * offset, 3.0, cos(iTime * rotationSpeed) * offset);
+    // look at matrix
+    mat3 lookat = lookAt(camPos, vec3(0.0), vec3(0.0, 1.0, 0.0));
+    
+    
+    // ray
+    float fov = 2.0;
+    vec3 ray = normalize(lookat * vec3(uv, fov));
+    RayHit hitResult = rayMarch(camPos, ray);
+    
+    fragColor = vec4(sceneColor(hitResult, camPos, ray), 1.0);
+}

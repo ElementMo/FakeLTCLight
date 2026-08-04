@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 #if UNITY_EDITOR
 using UnityEditor;
@@ -20,24 +21,46 @@ namespace LTCLight
         public bool Specular = true;
         public Texture2D LutMat;
         public Texture2D LutMag;
-        public bool UseContainerSdf;
+
+        // SDF shadow.
+        [Tooltip("用烘焙好的遮挡物距离场做实时软阴影（均匀固定步长采样）。")]
+        public bool UseSdfShadow;
         [HideInInspector]
-        public Bounds SdfBounds = new Bounds(Vector3.zero, new Vector3(2.0f, 1.5f, 2.0f));
-        public Texture3D ContainerSdf;
-        public MeshFilter InteriorMesh;
-        public Vector3Int SdfResolution = new Vector3Int(32, 32, 32);
-        [Range(0, 8)]
-        public int SdfGridPadding = 2;
-        [Range(-0.05f, 0.2f)]
-        public float SdfBoundaryOffset = 0.02f;
+        public Bounds ShadowSdfBounds = new Bounds(Vector3.zero, new Vector3(2.0f, 1.5f, 2.0f));
+        public Texture3D ShadowSdf;
+        [Range(4, 64)]
+        [Tooltip("每条阴影射线均匀采样的次数。越高阴影越完整、越不容易漏掉薄面，开销越大。")]
+        public int SdfShadowSteps = 32;
+        [Range(0.5f, 32.0f)]
+        [Tooltip("软阴影系数 k（越大阴影越硬、半影越窄）。")]
+        public float SdfShadowSoftness = 8.0f;
         [Range(0.0f, 0.2f)]
-        public float SdfSoftEdge = 0.03f;
+        [Tooltip("射线起点沿法线偏移量，用于避免自阴影。")]
+        public float SdfShadowBias = 0.02f;
+        [Tooltip("向面光四个角分别采样并平均，阴影更贴近面光；关闭时只向面光中心采样（更快）。")]
+        public bool SdfShadowTraceCorners;
+
+        // SDF bake box.
+        [Tooltip("框选烘焙的世界空间范围，可在 Scene 视图中直接拖拽调整。")]
+        public Bounds SdfBakeBox = new Bounds(Vector3.zero, new Vector3(4.0f, 3.0f, 4.0f));
+        [Tooltip("收集规则：true = Renderer 包围盒与烘焙框相交即纳入；false = 必须完全位于烘焙框内。")]
+        public bool SdfBakeIncludeIntersecting = true;
+        [Tooltip("仅烘焙当前在 Hierarchy / 场景中选中的物体（及其子物体）。可避免把探针、地面等辅助物烘焙进距离场。")]
+        public bool SdfBakeSelectedOnly;
+        [Tooltip("把封闭（watertight）网格烘焙为实心：内部体素标记为遮挡。仅适用于封闭网格，开放网格请勿开启。")]
+        public bool SdfBakeSolid;
+        [Tooltip("烘焙时明确排除的物体。烘焙前可在 Scene 视图绿色线框预览中确认哪些 Renderer 会被纳入。")]
+        public List<GameObject> SdfBakeExcluded = new List<GameObject>();
+        [Tooltip("烘焙网格分辨率。阴影建议 96–128。")]
+        public Vector3Int SdfResolution = new Vector3Int(64, 64, 64);
+        [Range(0, 8)]
+        [Tooltip("烘焙网格在框基础上向外扩展的体素数，避免轴对齐表面恰好落在网格面上。")]
+        public int SdfGridPadding = 2;
 
         public GameObject _volumeObject;
         public MeshRenderer _volumeRenderer;
         public MaterialPropertyBlock _mpb;
         public Material _materialInstance;
-        private bool _volumeIsCube;
 
         private static readonly int PropV0 = Shader.PropertyToID("_LTC_V0");
         private static readonly int PropV1 = Shader.PropertyToID("_LTC_V1");
@@ -47,10 +70,11 @@ namespace LTCLight
         private static readonly int PropParams = Shader.PropertyToID("_LTC_Params");
         private static readonly int PropLut1 = Shader.PropertyToID("_Udon_LTCGI_lut1");
         private static readonly int PropLut2 = Shader.PropertyToID("_Udon_LTCGI_lut2");
-        private static readonly int PropSdfTex = Shader.PropertyToID("_LTC_SdfTex");
-        private static readonly int PropSdfMin = Shader.PropertyToID("_LTC_SdfMin");
-        private static readonly int PropSdfInvSize = Shader.PropertyToID("_LTC_SdfInvSize");
-        private static readonly int PropSdfParams = Shader.PropertyToID("_LTC_SdfParams");
+        private static readonly int PropShadowSdfTex = Shader.PropertyToID("_LTC_ShadowSdfTex");
+        private static readonly int PropShadowSdfMin = Shader.PropertyToID("_LTC_ShadowSdfMin");
+        private static readonly int PropShadowSdfInvSize = Shader.PropertyToID("_LTC_ShadowSdfInvSize");
+        private static readonly int PropShadowParams = Shader.PropertyToID("_LTC_ShadowParams");
+        private static readonly int PropShadowCorners = Shader.PropertyToID("_LTC_ShadowCorners");
 
         #if UNITY_EDITOR
         private static Texture2D _cachedLutMat;
@@ -97,6 +121,11 @@ namespace LTCLight
             if (Range < MinRange) Range = MinRange;
             if (Size.x < 0.0f) Size.x = 0.0f;
             if (Size.y < 0.0f) Size.y = 0.0f;
+            var bakeBoxSize = SdfBakeBox.size;
+            if (bakeBoxSize.x <= 0.0f || bakeBoxSize.y <= 0.0f || bakeBoxSize.z <= 0.0f)
+            {
+                SdfBakeBox = new Bounds(SdfBakeBox.center, Vector3.Max(bakeBoxSize, Vector3.one * 0.01f));
+            }
             TryAutoAssignVolumeMaterial();
             TryAutoAssignLuts();
             EnsureMaterialLuts();
@@ -179,19 +208,10 @@ namespace LTCLight
         {
             if (_mpb == null) _mpb = new MaterialPropertyBlock();
 
-            var needCube = UseContainerSdf && ContainerSdf != null;
-            if (_volumeObject != null && _volumeIsCube != needCube)
-            {
-                DestroyImmediate(_volumeObject);
-                _volumeObject = null;
-                _volumeRenderer = null;
-            }
-
             if (_volumeObject == null)
             {
-                _volumeObject = GameObject.CreatePrimitive(needCube ? PrimitiveType.Cube : PrimitiveType.Sphere);
+                _volumeObject = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 _volumeObject.name = "LTCAreaLightVolume";
-                _volumeIsCube = needCube;
                 _volumeObject.transform.SetParent(transform, false);
                 _volumeObject.transform.localPosition = Vector3.zero;
                 _volumeObject.transform.localRotation = Quaternion.identity;
@@ -231,21 +251,11 @@ namespace LTCLight
         {
             if (_volumeObject == null) return;
 
-            if (UseContainerSdf && ContainerSdf != null)
-            {
-                _volumeObject.transform.SetParent(null, false);
-                _volumeObject.transform.position = SdfBounds.center;
-                _volumeObject.transform.rotation = Quaternion.identity;
-                _volumeObject.transform.localScale = Vector3.Max(SdfBounds.size, Vector3.one * 0.001f);
-            }
-            else
-            {
-                _volumeObject.transform.SetParent(transform, false);
-                _volumeObject.transform.localPosition = Vector3.zero;
-                _volumeObject.transform.localRotation = Quaternion.identity;
-                var diameter = Range * 2.0f;
-                _volumeObject.transform.localScale = new Vector3(diameter, diameter, diameter);
-            }
+            _volumeObject.transform.SetParent(transform, false);
+            _volumeObject.transform.localPosition = Vector3.zero;
+            _volumeObject.transform.localRotation = Quaternion.identity;
+            var diameter = Range * 2.0f;
+            _volumeObject.transform.localScale = new Vector3(diameter, diameter, diameter);
         }
 
         public void GetLightGeometry(
@@ -292,10 +302,10 @@ namespace LTCLight
             Gizmos.color = rangeColor;
             Gizmos.DrawWireSphere(center, Range);
 
-            if (UseContainerSdf)
+            if (UseSdfShadow)
             {
-                Gizmos.color = new Color(1.0f, 0.6f, 0.0f, 0.9f);
-                Gizmos.DrawWireCube(SdfBounds.center, SdfBounds.size);
+                Gizmos.color = new Color(1.0f, 0.2f, 1.0f, 0.9f);
+                Gizmos.DrawWireCube(ShadowSdfBounds.center, ShadowSdfBounds.size);
             }
         }
 
@@ -321,21 +331,21 @@ namespace LTCLight
             _mpb.SetVector(PropLightColorIntensity, new Vector4(Color.r, Color.g, Color.b, Intensity));
             _mpb.SetVector(PropParams, new Vector4(Range, DoubleSided ? 1.0f : 0.0f, Diffuse ? 1.0f : 0.0f, Specular ? 1.0f : 0.0f));
 
-            var sdfEnabled = UseContainerSdf && ContainerSdf != null;
-            if (sdfEnabled)
+            var shadowEnabled = UseSdfShadow && ShadowSdf != null;
+            if (shadowEnabled)
             {
-                var b = SdfBounds;
+                var b = ShadowSdfBounds;
                 var size = Vector3.Max(b.size, Vector3.one * 0.001f);
-                _mpb.SetVector(PropSdfMin, new Vector4(b.min.x, b.min.y, b.min.z, 0.0f));
-                _mpb.SetVector(PropSdfInvSize, new Vector4(1.0f / size.x, 1.0f / size.y, 1.0f / size.z, 0.0f));
-                _mpb.SetVector(PropSdfParams, new Vector4(1.0f, SdfBoundaryOffset, SdfSoftEdge, 0.0f));
-                _mpb.SetTexture(PropSdfTex, ContainerSdf);
+                _mpb.SetVector(PropShadowSdfMin, new Vector4(b.min.x, b.min.y, b.min.z, 0.0f));
+                _mpb.SetVector(PropShadowSdfInvSize, new Vector4(1.0f / size.x, 1.0f / size.y, 1.0f / size.z, 0.0f));
+                _mpb.SetVector(PropShadowParams, new Vector4(1.0f, SdfShadowSoftness, SdfShadowBias, SdfShadowSteps));
+                _mpb.SetFloat(PropShadowCorners, SdfShadowTraceCorners ? 1.0f : 0.0f);
+                _mpb.SetTexture(PropShadowSdfTex, ShadowSdf);
             }
             else
             {
-                _mpb.SetVector(PropSdfMin, Vector4.zero);
-                _mpb.SetVector(PropSdfInvSize, Vector4.zero);
-                _mpb.SetVector(PropSdfParams, Vector4.zero);
+                _mpb.SetVector(PropShadowParams, Vector4.zero);
+                _mpb.SetFloat(PropShadowCorners, 0.0f);
             }
 
             _volumeRenderer.SetPropertyBlock(_mpb);

@@ -51,8 +51,8 @@ Shader "LTCLight/AreaLightVolume"
             sampler2D _CameraGBufferTexture1;
             sampler2D _CameraGBufferTexture2;
 
-            Texture3D<float4> _LTC_SdfTex;
-            SamplerState sampler_LTC_SdfTex;
+            Texture3D<float4> _LTC_ShadowSdfTex;
+            SamplerState sampler_LTC_ShadowSdfTex;
 
             UNITY_INSTANCING_BUFFER_START(LTCLightProps)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V0)
@@ -61,9 +61,10 @@ Shader "LTCLight/AreaLightVolume"
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_V3)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_LightColorIntensity)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_Params)
-                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_SdfMin)
-                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_SdfInvSize)
-                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_SdfParams)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_ShadowSdfMin)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_ShadowSdfInvSize)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_ShadowParams)
+                UNITY_DEFINE_INSTANCED_PROP(float, _LTC_ShadowCorners)
             UNITY_INSTANCING_BUFFER_END(LTCLightProps)
 
             #define LTCLIGHT_V0 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V0)
@@ -72,9 +73,10 @@ Shader "LTCLight/AreaLightVolume"
             #define LTCLIGHT_V3 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V3)
             #define LTCLIGHT_COLOR_INTENSITY UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_LightColorIntensity)
             #define LTCLIGHT_PARAMS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_Params)
-            #define LTCLIGHT_SDF_MIN UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_SdfMin)
-            #define LTCLIGHT_SDF_INVSIZE UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_SdfInvSize)
-            #define LTCLIGHT_SDF_PARAMS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_SdfParams)
+            #define LTCLIGHT_SHADOW_SDF_MIN UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_ShadowSdfMin)
+            #define LTCLIGHT_SHADOW_SDF_INVSIZE UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_ShadowSdfInvSize)
+            #define LTCLIGHT_SHADOW_PARAMS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_ShadowParams)
+            #define LTCLIGHT_SHADOW_CORNERS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_ShadowCorners)
 
             struct appdata
             {
@@ -125,6 +127,81 @@ Shader "LTCLight/AreaLightVolume"
                 return o;
             }
 
+            // Soft shadow via uniform fixed-step sampling.
+            // Unlike adaptive sphere tracing (t += h), the ray is sampled at
+            // evenly spaced positions, so marching noise / swirl artifacts on
+            // trilinearly-interpolated grid fields cannot occur. Each sample
+            // contributes the classic k*h/t clearance; the minimum wins.
+            float LTCLight_SoftShadow(
+                float3 worldPos,
+                float3 worldNorm,
+                float3 target,
+                float k,
+                float bias,
+                float steps)
+            {
+                float3 toTarget = target - worldPos;
+                float maxT = length(toTarget);
+                if (maxT < 1e-5) return 1.0;
+                float3 rd = toTarget / maxT;
+
+                float3 ro = worldPos + worldNorm * bias;
+
+                float3 bmin = LTCLIGHT_SHADOW_SDF_MIN.xyz;
+                float3 bmax = bmin + 1.0 / max(LTCLIGHT_SHADOW_SDF_INVSIZE.xyz, 1e-6);
+
+                // Ray / AABB slab intersection. Rays may start outside the
+                // bake box (receivers outside the baked volume); marching
+                // begins at the box entry point instead of bailing out.
+                float tNear = 0.0;
+                float tFar = maxT;
+                if (abs(rd.x) > 1e-6)
+                {
+                    float t1 = (bmin.x - ro.x) / rd.x;
+                    float t2 = (bmax.x - ro.x) / rd.x;
+                    if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+                    tNear = max(tNear, t1);
+                    tFar = min(tFar, t2);
+                }
+                if (abs(rd.y) > 1e-6)
+                {
+                    float t1 = (bmin.y - ro.y) / rd.y;
+                    float t2 = (bmax.y - ro.y) / rd.y;
+                    if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+                    tNear = max(tNear, t1);
+                    tFar = min(tFar, t2);
+                }
+                if (abs(rd.z) > 1e-6)
+                {
+                    float t1 = (bmin.z - ro.z) / rd.z;
+                    float t2 = (bmax.z - ro.z) / rd.z;
+                    if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+                    tNear = max(tNear, t1);
+                    tFar = min(tFar, t2);
+                }
+                if (tNear > tFar) return 1.0;
+
+                float t0 = max(tNear, bias);
+                float t1 = min(tFar, maxT);
+                if (t1 <= t0) return 1.0;
+
+                float seg = (t1 - t0) / max(steps, 1.0);
+                float res = 1.0;
+                float t = t0 + seg * 0.5;
+                for (int i = 0; i < 64; i++)
+                {
+                    if ((float)i >= steps) break;
+                    float3 p = ro + rd * t;
+                    float3 uvw = (p - bmin) * LTCLIGHT_SHADOW_SDF_INVSIZE.xyz;
+                    float h = max(_LTC_ShadowSdfTex.SampleLevel(sampler_LTC_ShadowSdfTex, saturate(uvw), 0).r, 1e-4);
+                    res = min(res, k * h / t);
+                    t += seg;
+                    if (res < 0.0001) break;
+                }
+                res = saturate(res);
+                return res * res * (3.0 - 2.0 * res);
+            }
+
             half4 frag(v2f i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
@@ -135,24 +212,11 @@ Shader "LTCLight/AreaLightVolume"
                 float3 worldPos = WorldFromDepthTexture(uv, depth01);
                 if (depth01 > 0.999999) return 0;
 
-                float sdfEnabled = LTCLIGHT_SDF_PARAMS.x;
-                float sdfAtt = 1.0;
-                if (sdfEnabled > 0.5)
-                {
-                    float3 sdfUv = (worldPos - LTCLIGHT_SDF_MIN.xyz) * LTCLIGHT_SDF_INVSIZE.xyz;
-                    if (any(sdfUv < 0.0) || any(sdfUv > 1.0)) return 0;
-                    float sdf = _LTC_SdfTex.SampleLevel(sampler_LTC_SdfTex, sdfUv, 0).r;
-                    float sdfOffset = LTCLIGHT_SDF_PARAMS.y;
-                    float sdfSoft = LTCLIGHT_SDF_PARAMS.z;
-                    sdfAtt = 1.0 - smoothstep(sdfOffset, sdfOffset + max(sdfSoft, 1e-4), sdf);
-                    if (sdfAtt <= 0.001) return 0;
-                }
-
                 float3 lightCenter = (LTCLIGHT_V0.xyz + LTCLIGHT_V1.xyz + LTCLIGHT_V2.xyz + LTCLIGHT_V3.xyz) * 0.25;
                 float3 toLightCenter = lightCenter - worldPos;
                 float distToCenter = length(toLightCenter);
                 float range = LTCLIGHT_PARAMS.x;
-                if (sdfEnabled < 0.5 && distToCenter > range) return 0;
+                if (distToCenter > range) return 0;
 
                 half4 g0 = tex2D(_CameraGBufferTexture0, uv);
                 half4 g1 = tex2D(_CameraGBufferTexture1, uv);
@@ -231,9 +295,30 @@ Shader "LTCLight/AreaLightVolume"
                     outCol += data.specularColor * (specIntensity * lightColor * spec_amp);
                 }
 
+                if (LTCLIGHT_SHADOW_PARAMS.x > 0.5)
+                {
+                    float k = LTCLIGHT_SHADOW_PARAMS.y;
+                    float bias = LTCLIGHT_SHADOW_PARAMS.z;
+                    float steps = LTCLIGHT_SHADOW_PARAMS.w;
+                    float shadowAtt;
+                    if (LTCLIGHT_SHADOW_CORNERS > 0.5)
+                    {
+                        shadowAtt = 0.0;
+                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V0.xyz, k, bias, steps);
+                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V1.xyz, k, bias, steps);
+                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V2.xyz, k, bias, steps);
+                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V3.xyz, k, bias, steps);
+                        shadowAtt *= 0.25;
+                    }
+                    else
+                    {
+                        shadowAtt = LTCLight_SoftShadow(worldPos, worldNorm, lightCenter, k, bias, steps);
+                    }
+                    outCol *= shadowAtt;
+                }
+
                 float edgeFalloff = 1 - smoothstep(0, range, distToCenter);
-                edgeFalloff = lerp(edgeFalloff, 1.0, sdfEnabled);
-                return half4(outCol * edgeFalloff * sdfAtt, 1);
+                return half4(outCol * edgeFalloff, 1);
             }
             ENDCG
         }

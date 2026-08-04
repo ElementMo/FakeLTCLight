@@ -6,79 +6,210 @@ using UnityEditor;
 using UnityEngine;
 
 /// <summary>
-/// Bakes a signed-distance volume for a container interior.
-///
-/// The bake grid is the world AABB of the Interior Mesh. Voxels on the mesh
-/// surface become walls; the connected empty region containing the light's
-/// position is "inside" (the grid faces act as virtual caps, so the opening
-/// plane of the container should be flush with one face of the AABB).
-/// The result is a signed distance field (negative inside) stored as an
-/// RGBAHalf Texture3D, sampled with trilinear filtering at runtime.
+/// Bakes an unsigned distance field (distance to the nearest occluder surface)
+/// inside a manually placed box. The runtime shader uses it for real-time soft
+/// shadows by uniform fixed-step sampling from each lit surface toward the
+/// area light.
 /// </summary>
 public static class LTCAreaLightSdfBaker
 {
+    private const string VolumeCubeName = "LTCAreaLightVolume";
+    private const string SdfFolder = "Assets/LTCLight/SDF";
+
     public static bool Bake(LTCAreaLight light)
     {
-        var meshFilter = light.InteriorMesh;
-        if (meshFilter == null || meshFilter.sharedMesh == null)
+        if (!TryCollectTriangles(light, out var triA, out var triB, out var triC, out var baseBounds, out var error))
         {
-            EditorUtility.DisplayDialog("Bake Container SDF", "请先在 Interior Mesh 字段指定容器内壁的 MeshFilter。", "OK");
+            EditorUtility.DisplayDialog("Bake Shadow SDF", error, "OK");
+            return false;
+        }
+        return BakeCore(light, triA, triB, triC, baseBounds);
+    }
+
+    /// <summary>
+    /// All Renderers that would participate in a bake right now. Shared with
+    /// the editor so the scene view / inspector can preview the result.
+    /// </summary>
+    public static List<Renderer> CollectRenderersInBox(LTCAreaLight light)
+    {
+        var result = new List<Renderer>();
+        var box = light.SdfBakeBox;
+        var all = light.SdfBakeSelectedOnly ? CollectSelectedRenderers() : Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude);
+        for (var i = 0; i < all.Length; i++)
+        {
+            var r = all[i];
+            if (r == null || !r.enabled) continue;
+            if (r == light._volumeRenderer || r.name == VolumeCubeName) continue;
+            if (light.SdfBakeExcluded != null && light.SdfBakeExcluded.Contains(r.gameObject)) continue;
+            if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)) continue;
+            if (!IsIncluded(r.bounds, box, light.SdfBakeIncludeIntersecting)) continue;
+            result.Add(r);
+        }
+        return result;
+    }
+
+    private static Renderer[] CollectSelectedRenderers()
+    {
+        var list = new List<Renderer>();
+        var selected = Selection.gameObjects;
+        for (var i = 0; i < selected.Length; i++)
+        {
+            if (selected[i] == null) continue;
+            list.AddRange(selected[i].GetComponentsInChildren<Renderer>(true));
+        }
+        return list.ToArray();
+    }
+
+    private static bool TryCollectTriangles(
+        LTCAreaLight light,
+        out List<Vector3> triA,
+        out List<Vector3> triB,
+        out List<Vector3> triC,
+        out Bounds baseBounds,
+        out string error)
+    {
+        triA = new List<Vector3>();
+        triB = new List<Vector3>();
+        triC = new List<Vector3>();
+
+        var box = light.SdfBakeBox;
+        if (box.size.x <= 0.0f || box.size.y <= 0.0f || box.size.z <= 0.0f)
+        {
+            baseBounds = default;
+            error = "烘焙框（SDF Bake Box）尺寸无效，请在 Scene 视图中调整烘焙框范围。";
             return false;
         }
 
-        var mesh = meshFilter.sharedMesh;
-        var triangles = mesh.triangles;
-        if (mesh.vertexCount == 0 || triangles.Length < 3)
+        var renderers = CollectRenderersInBox(light);
+        if (renderers.Count == 0)
         {
-            EditorUtility.DisplayDialog("Bake Container SDF", "Interior Mesh 没有可用三角形。", "OK");
+            baseBounds = default;
+            error = "烘焙框内没有找到任何 MeshRenderer / SkinnedMeshRenderer。\n请调整烘焙框范围、选中需要烘焙的物体，或确认目标物体已启用且带有有效网格。";
             return false;
         }
 
-            var baseBounds = GeometryUtility.CalculateBounds(mesh.vertices, meshFilter.transform.localToWorldMatrix);
-            if (baseBounds.size.x <= 0.0f || baseBounds.size.y <= 0.0f || baseBounds.size.z <= 0.0f)
+        var names = new StringBuilder();
+        for (var i = 0; i < renderers.Count; i++)
+        {
+            if (i > 0) names.Append("、");
+            names.Append(renderers[i].name);
+        }
+        Debug.Log("[LTCLight] SDF 阴影烘焙收集到 " + renderers.Count + " 个 Renderer：" + names, light);
+
+        for (var i = 0; i < renderers.Count; i++)
+        {
+            var r = renderers[i];
+            if (r is MeshRenderer)
             {
-                EditorUtility.DisplayDialog("Bake Container SDF", "Interior Mesh 包围盒无效。", "OK");
-                return false;
+                if (r.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null)
+                {
+                    AppendMeshTriangles(filter.sharedMesh, r.transform.localToWorldMatrix, triA, triB, triC);
+                }
             }
+            else if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
+            {
+                // SkinnedMesh 使用绑定姿势（bind pose）的网格参与烘焙，
+                // 动画变形不会反映在 SDF 中。
+                AppendMeshTriangles(smr.sharedMesh, r.transform.localToWorldMatrix, triA, triB, triC);
+            }
+        }
 
-            var res = ClampResolution(light.SdfResolution);
-            var nx = res.x;
-            var ny = res.y;
-            var nz = res.z;
-            var baseCell = new Vector3(baseBounds.size.x / nx, baseBounds.size.y / ny, baseBounds.size.z / nz);
+        if (triA.Count == 0)
+        {
+            baseBounds = default;
+            error = "框内 Renderer 均没有可用网格（Mesh）。";
+            return false;
+        }
 
-            // Expand the grid on all sides so axis-aligned container surfaces
-            // (floor, walls) no longer sit exactly on a grid face - otherwise
-            // the shader's hard uv-bound rejection flickers on those surfaces.
-            // The opening side gains a matching amount of natural light spill.
-            var padding = Mathf.Max(baseCell.x, Mathf.Max(baseCell.y, baseCell.z)) * Mathf.Max(0, light.SdfGridPadding);
-            var bounds = new Bounds(baseBounds.center, baseBounds.size + Vector3.one * (padding * 2.0f));
+        baseBounds = box;
+        error = null;
+        return true;
+    }
 
-            var cell = new Vector3(bounds.size.x / nx, bounds.size.y / ny, bounds.size.z / nz);
-            var maxDist = bounds.size.magnitude;
-        var wallThreshold = Mathf.Max(cell.x, Mathf.Max(cell.y, cell.z)) * 0.5f;
+    private static void AppendMeshTriangles(
+        Mesh mesh,
+        Matrix4x4 mtx,
+        List<Vector3> triA,
+        List<Vector3> triB,
+        List<Vector3> triC)
+    {
+        var triangles = mesh.triangles;
+        var verts = mesh.vertices;
+        if (verts == null || triangles == null || triangles.Length < 3) return;
+
+        for (var t = 0; t + 2 < triangles.Length; t += 3)
+        {
+            triA.Add(mtx.MultiplyPoint3x4(verts[triangles[t]]));
+            triB.Add(mtx.MultiplyPoint3x4(verts[triangles[t + 1]]));
+            triC.Add(mtx.MultiplyPoint3x4(verts[triangles[t + 2]]));
+        }
+    }
+
+    private static bool IsIncluded(Bounds rendererBounds, Bounds box, bool intersecting)
+    {
+        if (intersecting) return rendererBounds.Intersects(box);
+        return box.Contains(rendererBounds.min) && box.Contains(rendererBounds.max);
+    }
+
+    private static bool BuildDistanceField(
+        LTCAreaLight light,
+        List<Vector3> triA,
+        List<Vector3> triB,
+        List<Vector3> triC,
+        Bounds baseBounds,
+        out float[] dist,
+        out Bounds bounds,
+        out int nx,
+        out int ny,
+        out int nz,
+        out float maxDist,
+        out float wallThreshold,
+        out Vector3[] triMin,
+        out Vector3[] triMax)
+    {
+        dist = null;
+        bounds = default;
+        nx = ny = nz = 0;
+        maxDist = 0.0f;
+        wallThreshold = 0.0f;
+        triMin = null;
+        triMax = null;
+
+        if (baseBounds.size.x <= 0.0f || baseBounds.size.y <= 0.0f || baseBounds.size.z <= 0.0f)
+        {
+            EditorUtility.DisplayDialog("Bake Shadow SDF", "包围盒无效。", "OK");
+            return false;
+        }
+
+        var res = ClampResolution(light.SdfResolution);
+        nx = res.x;
+        ny = res.y;
+        nz = res.z;
+        var baseCell = new Vector3(baseBounds.size.x / nx, baseBounds.size.y / ny, baseBounds.size.z / nz);
+
+        // Expand the grid on all sides so axis-aligned surfaces no longer sit
+        // exactly on a grid face - otherwise the shader's hard uv-bound
+        // rejection flickers on those surfaces.
+        var padding = Mathf.Max(baseCell.x, Mathf.Max(baseCell.y, baseCell.z)) * Mathf.Max(0, light.SdfGridPadding);
+        bounds = new Bounds(baseBounds.center, baseBounds.size + Vector3.one * (padding * 2.0f));
+
+        var cell = new Vector3(bounds.size.x / nx, bounds.size.y / ny, bounds.size.z / nz);
+        maxDist = bounds.size.magnitude;
+        wallThreshold = Mathf.Max(cell.x, Mathf.Max(cell.y, cell.z)) * 0.5f;
         var voxelCount = nx * ny * nz;
 
         // World-space triangles + per-triangle AABBs.
-        var mtx = meshFilter.transform.localToWorldMatrix;
-        var verts = mesh.vertices;
-        var triCount = triangles.Length / 3;
-        var triA = new Vector3[triCount];
-        var triB = new Vector3[triCount];
-        var triC = new Vector3[triCount];
-        var triMin = new Vector3[triCount];
-        var triMax = new Vector3[triCount];
+        var triCount = triA.Count;
+        triMin = new Vector3[triCount];
+        triMax = new Vector3[triCount];
         for (var t = 0; t < triCount; t++)
         {
-            triA[t] = mtx.MultiplyPoint3x4(verts[triangles[t * 3]]);
-            triB[t] = mtx.MultiplyPoint3x4(verts[triangles[t * 3 + 1]]);
-            triC[t] = mtx.MultiplyPoint3x4(verts[triangles[t * 3 + 2]]);
             triMin[t] = Vector3.Min(triA[t], Vector3.Min(triB[t], triC[t])) - Vector3.one * wallThreshold;
             triMax[t] = Vector3.Max(triA[t], Vector3.Max(triB[t], triC[t])) + Vector3.one * wallThreshold;
         }
 
         // Distance pass.
-        var dist = new float[voxelCount];
+        dist = new float[voxelCount];
         for (var v = 0; v < voxelCount; v++)
         {
             var x = v % nx;
@@ -107,108 +238,68 @@ public static class LTCAreaLightSdfBaker
 
             if ((v & 4095) == 0)
             {
-                EditorUtility.DisplayProgressBar("Bake Container SDF", "Distance pass " + v + " / " + voxelCount, (float)v / voxelCount);
+                EditorUtility.DisplayProgressBar("Bake Shadow SDF", "Distance pass " + v + " / " + voxelCount, (float)v / voxelCount);
             }
         }
+        return true;
+    }
 
+    private static bool BakeCore(
+        LTCAreaLight light,
+        List<Vector3> triA,
+        List<Vector3> triB,
+        List<Vector3> triC,
+        Bounds baseBounds)
+    {
         try
         {
-            // Wall mask.
-            var wall = new bool[voxelCount];
-            for (var v = 0; v < voxelCount; v++) wall[v] = dist[v] <= wallThreshold;
-
-            // Flood fill "inside" from the light position; grid faces act as virtual caps.
-            var inside = new bool[voxelCount];
-            var lightPos = light.transform.position;
-            if (lightPos.x < bounds.min.x || lightPos.x > bounds.max.x ||
-                lightPos.y < bounds.min.y || lightPos.y > bounds.max.y ||
-                lightPos.z < bounds.min.z || lightPos.z > bounds.max.z)
+            if (!BuildDistanceField(
+                    light, triA, triB, triC, baseBounds,
+                    out var dist, out var bounds, out var nx, out var ny, out var nz,
+                    out var maxDist, out var wallThreshold, out var triMin, out var triMax))
             {
-                EditorUtility.DisplayDialog(
-                    "Bake Container SDF",
-                    "灯光位置不在 Interior Mesh 的包围盒内，无法确定容器内部区域。",
-                    "OK");
                 return false;
             }
 
-            var ox = Mathf.Clamp(Mathf.FloorToInt((lightPos.x - bounds.min.x) / cell.x), 0, nx - 1);
-            var oy = Mathf.Clamp(Mathf.FloorToInt((lightPos.y - bounds.min.y) / cell.y), 0, ny - 1);
-            var oz = Mathf.Clamp(Mathf.FloorToInt((lightPos.z - bounds.min.z) / cell.z), 0, nz - 1);
-            var origin = ox + oy * nx + oz * nx * ny;
-            if (wall[origin])
+            var voxelCount = nx * ny * nz;
+            bool[] inside = null;
+            if (light.SdfBakeSolid)
             {
-                EditorUtility.DisplayDialog(
-                    "Bake Container SDF",
-                    "灯光位置落在了内壁体素内（或容器体积太小/分辨率太低）。请确认灯光在容器内部后重试。",
-                    "OK");
-                return false;
+                inside = ComputeInsideMask(
+                    nx, ny, nz, bounds, triA, triB, triC, triMin, triMax);
             }
 
-            var stack = new Stack<int>();
-            stack.Push(origin);
-            inside[origin] = true;
-            while (stack.Count > 0)
-            {
-                var idx = stack.Pop();
-                var x = idx % nx;
-                var yz = idx / nx;
-                var y = yz % ny;
-                var z = yz / ny;
-                TryFlood(stack, inside, wall, nx, ny, nz, x - 1, y, z);
-                TryFlood(stack, inside, wall, nx, ny, nz, x + 1, y, z);
-                TryFlood(stack, inside, wall, nx, ny, nz, x, y - 1, z);
-                TryFlood(stack, inside, wall, nx, ny, nz, x, y + 1, z);
-                TryFlood(stack, inside, wall, nx, ny, nz, x, y, z - 1);
-                TryFlood(stack, inside, wall, nx, ny, nz, x, y, z + 1);
-            }
-
-            // Wall voxels adjacent to the flooded interior belong to the inner
-            // surface (lit); the remaining wall voxels stay outside (dark).
-            for (var v = 0; v < voxelCount; v++)
-            {
-                if (!wall[v] || inside[v]) continue;
-                var x = v % nx;
-                var yz = v / nx;
-                var y = yz % ny;
-                var z = yz / ny;
-                if (HasInsideNeighbor(inside, nx, ny, nz, x, y, z))
-                {
-                    inside[v] = true;
-                }
-            }
-
-            // Plain signed distance: negative inside, positive outside.
-            // Alignment / soft edge are handled at runtime by
-            // SdfBoundaryOffset / SdfSoftEdge, so no bake-time offset here.
+            // Signed distance: negative inside solid occluders (if SdfBakeSolid
+            // is on), positive everywhere else. The runtime shader treats
+            // near-zero / negative samples as full occlusion.
             var colors = new Color[voxelCount];
             for (var v = 0; v < voxelCount; v++)
             {
                 var d = Mathf.Min(dist[v], maxDist);
-                var s = inside[v] ? -d : d;
-                colors[v] = new Color(s, 0.0f, 0.0f, 1.0f);
+                colors[v] = new Color(inside != null && inside[v] ? -d : d, 0.0f, 0.0f, 1.0f);
             }
 
-            var tex = new Texture3D(nx, ny, nz, TextureFormat.RGBAHalf, false);
-            tex.name = "SDF_" + mesh.name;
+            var res = ClampResolution(light.SdfResolution);
+            var tex = new Texture3D(res.x, res.y, res.z, TextureFormat.RGBAHalf, false);
+            tex.name = "ShadowSDF_" + light.gameObject.name;
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Trilinear;
             tex.SetPixels(colors);
             tex.Apply(false);
 
-            const string folder = "Assets/LTCLight/SDF";
-            if (!AssetDatabase.IsValidFolder(folder))
+            if (!AssetDatabase.IsValidFolder(SdfFolder))
             {
                 AssetDatabase.CreateFolder("Assets/LTCLight", "SDF");
             }
 
-            var path = folder + "/" + Sanitize(mesh.name + "_" + light.gameObject.name) + ".asset";
+            var path = SdfFolder + "/" + Sanitize("ShadowSDF_" + light.gameObject.name) + ".asset";
             var existing = AssetDatabase.LoadAssetAtPath<Texture3D>(path);
             if (existing != null) AssetDatabase.DeleteAsset(path);
             AssetDatabase.CreateAsset(tex, path);
             AssetDatabase.SaveAssets();
 
-            light.ContainerSdf = tex;
-            light.SdfBounds = bounds;
+            light.ShadowSdf = tex;
+            light.ShadowSdfBounds = bounds;
             EditorUtility.SetDirty(light);
             return true;
         }
@@ -218,32 +309,85 @@ public static class LTCAreaLightSdfBaker
         }
     }
 
-    private static void TryFlood(
-        Stack<int> stack,
-        bool[] inside,
-        bool[] wall,
+    /// <summary>
+    /// Even-odd ray casting along +X from every voxel center to determine
+    /// which voxels lie inside closed (watertight) meshes.
+    /// </summary>
+    private static bool[] ComputeInsideMask(
         int nx,
         int ny,
         int nz,
-        int x,
-        int y,
-        int z)
+        Bounds bounds,
+        List<Vector3> triA,
+        List<Vector3> triB,
+        List<Vector3> triC,
+        Vector3[] triMin,
+        Vector3[] triMax)
     {
-        if (x < 0 || x >= nx || y < 0 || y >= ny || z < 0 || z >= nz) return;
-        var idx = x + y * nx + z * nx * ny;
-        if (inside[idx] || wall[idx]) return;
-        inside[idx] = true;
-        stack.Push(idx);
+        var cell = new Vector3(bounds.size.x / nx, bounds.size.y / ny, bounds.size.z / nz);
+        var inside = new bool[nx * ny * nz];
+
+        for (var v = 0; v < inside.Length; v++)
+        {
+            var x = v % nx;
+            var yz = v / nx;
+            var y = yz % ny;
+            var z = yz / ny;
+            var p = new Vector3(
+                bounds.min.x + cell.x * (x + 0.5f),
+                bounds.min.y + cell.y * (y + 0.5f),
+                bounds.min.z + cell.z * (z + 0.5f));
+
+            // Deterministic sub-cell jitter so rays do not pass exactly
+            // through triangle vertices/edges (which breaks parity).
+            var h = (uint)(v * 2654435761u);
+            var jitter = new Vector3(
+                (((h & 255) / 255.0f) - 0.5f) * cell.x * 0.25f,
+                ((((h >> 8) & 255) / 255.0f) - 0.5f) * cell.y * 0.25f,
+                ((((h >> 16) & 255) / 255.0f) - 0.5f) * cell.z * 0.25f);
+            var origin = p + jitter;
+
+            var hits = 0;
+            for (var t = 0; t < triA.Count; t++)
+            {
+                // A +X ray can only hit triangles spanning origin.y/z whose
+                // x-range reaches the origin.
+                if (triMax[t].x < origin.x) continue;
+                if (triMin[t].y > origin.y || triMax[t].y < origin.y) continue;
+                if (triMin[t].z > origin.z || triMax[t].z < origin.z) continue;
+                if (RayIntersectsTriangle(origin, Vector3.right, triA[t], triB[t], triC[t])) hits++;
+            }
+            inside[v] = (hits & 1) == 1;
+
+            if ((v & 16383) == 0)
+            {
+                EditorUtility.DisplayProgressBar(
+                    "Bake Shadow SDF", "Inside pass " + v + " / " + inside.Length, (float)v / inside.Length);
+            }
+        }
+        return inside;
     }
 
-    private static bool HasInsideNeighbor(bool[] inside, int nx, int ny, int nz, int x, int y, int z)
+    // Moller-Trumbore ray/triangle intersection.
+    private static bool RayIntersectsTriangle(Vector3 origin, Vector3 dir, Vector3 a, Vector3 b, Vector3 c)
     {
-        return (x > 0 && inside[(x - 1) + y * nx + z * nx * ny])
-            || (x + 1 < nx && inside[(x + 1) + y * nx + z * nx * ny])
-            || (y > 0 && inside[x + (y - 1) * nx + z * nx * ny])
-            || (y + 1 < ny && inside[x + (y + 1) * nx + z * nx * ny])
-            || (z > 0 && inside[x + y * nx + (z - 1) * nx * ny])
-            || (z + 1 < nz && inside[x + y * nx + (z + 1) * nx * ny]);
+        var edge1 = b - a;
+        var edge2 = c - a;
+        var pvec = Vector3.Cross(dir, edge2);
+        var det = Vector3.Dot(edge1, pvec);
+        if (Mathf.Abs(det) < 1e-12f) return false;
+
+        var invDet = 1.0f / det;
+        var tvec = origin - a;
+        var u = Vector3.Dot(tvec, pvec) * invDet;
+        if (u < 0.0f || u > 1.0f) return false;
+
+        var qvec = Vector3.Cross(tvec, edge1);
+        var v = Vector3.Dot(dir, qvec) * invDet;
+        if (v < 0.0f || u + v > 1.0f) return false;
+
+        var t = Vector3.Dot(edge2, qvec) * invDet;
+        return t > 1e-6f;
     }
 
     private static Vector3Int ClampResolution(Vector3Int r)
