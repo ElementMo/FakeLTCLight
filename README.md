@@ -44,12 +44,20 @@
 
 ### 参数
 
-- `SdfShadowSteps`：每根射线的采样数，越多越完整、越贵。
+- `SdfShadowSteps`：每根射线的基准采样数，越多越完整、越贵；开启自适应步数后
+  它是空旷区域跳过与近表面加密的基准。
 - `SdfShadowSoftness`：软阴影系数 k，越大阴影越硬、半影越窄。
 - `SdfShadowBias`：采样起点沿法线偏移量，用于避免自阴影。
 - `SdfShadowCornerMode`：阴影射线角采样模式——Center（只向面光中心采样，
   最快）、TwoCorners（向两个对角采样并平均，折中）、FourCorners（向四个角
   采样并平均，最柔和、最贵）。
+- `SdfShadowAdaptive`：自适应步数。空旷区域（SDF 净空大）每步最大放大到
+  `SdfAdaptiveStepMaxFactor` 倍直接跳过；接近遮挡物表面时收窄到
+  `SdfAdaptiveStepMinFactor` 倍加密采样，改善低 Step 下的边缘锯齿和薄遮挡物
+  漏采。最坏步数 = `SdfShadowSteps / SdfAdaptiveStepMinFactor`；关闭后行为与
+  均匀固定步长完全一致。
+- `SdfAdaptiveStepScale`：每步相对当前 SDF 距离的安全系数（默认 0.5），
+  越小越保守，越不容易跳过薄遮挡物。
 - `SdfBakeIncludeIntersecting`：true = Renderer 包围盒与烘焙框相交即纳入；
   false = 必须完全位于框内。
 

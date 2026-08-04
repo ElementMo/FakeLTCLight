@@ -46,6 +46,17 @@ namespace LTCLight
         public float SdfShadowBias = 0.02f;
         [Tooltip("阴影射线角采样模式：Center = 只向面光中心采样（最快）；TwoCorners = 向两个对角采样并平均（折中）；FourCorners = 向四个角采样并平均（最柔和、最贵）。")]
         public SdfShadowCornerMode SdfShadowCornerMode = SdfShadowCornerMode.FourCorners;
+        [Tooltip("自适应步数：空旷区域（SDF 净空大）自动加大步长跳过，接近遮挡物表面时自动加密采样，可在同一步数预算下改善边缘锯齿并降低空旷区域开销。")]
+        public bool SdfShadowAdaptive = true;
+        [Range(0.1f, 1.0f)]
+        [Tooltip("自适应步长安全系数：每步最多走当前 SDF 距离的该倍数，越小越保守、越不容易跳过薄遮挡物。")]
+        public float SdfAdaptiveStepScale = 0.5f;
+        [Range(0.25f, 1.0f)]
+        [Tooltip("近表面最小步长 = 均匀步长 × 该系数；越小近表面采样越密，最坏步数 = Steps / 该系数。")]
+        public float SdfAdaptiveStepMinFactor = 0.5f;
+        [Range(2.0f, 16.0f)]
+        [Tooltip("空旷区域最大步长 = 均匀步长 × 该系数；越大空旷区跳得越快、平均步数越少。")]
+        public float SdfAdaptiveStepMaxFactor = 8.0f;
 
         // SDF bake box.
         [Tooltip("框选烘焙的世界空间范围，可在 Scene 视图中直接拖拽调整。")]
@@ -82,6 +93,7 @@ namespace LTCLight
         private static readonly int PropShadowSdfInvSize = Shader.PropertyToID("_LTC_ShadowSdfInvSize");
         private static readonly int PropShadowParams = Shader.PropertyToID("_LTC_ShadowParams");
         private static readonly int PropShadowCorners = Shader.PropertyToID("_LTC_ShadowCorners");
+        private static readonly int PropShadowAdaptive = Shader.PropertyToID("_LTC_ShadowAdaptive");
 
         #if UNITY_EDITOR
         private static Texture2D _cachedLutMat;
@@ -347,12 +359,18 @@ namespace LTCLight
                 _mpb.SetVector(PropShadowSdfInvSize, new Vector4(1.0f / size.x, 1.0f / size.y, 1.0f / size.z, 0.0f));
                 _mpb.SetVector(PropShadowParams, new Vector4(1.0f, SdfShadowSoftness, SdfShadowBias, SdfShadowSteps));
                 _mpb.SetFloat(PropShadowCorners, (float)SdfShadowCornerMode);
+                _mpb.SetVector(PropShadowAdaptive, new Vector4(
+                    SdfShadowAdaptive ? 1.0f : 0.0f,
+                    Mathf.Clamp(SdfAdaptiveStepScale, 0.1f, 1.0f),
+                    Mathf.Clamp(SdfAdaptiveStepMinFactor, 0.25f, 1.0f),
+                    Mathf.Clamp(SdfAdaptiveStepMaxFactor, 1.0f, 16.0f)));
                 _mpb.SetTexture(PropShadowSdfTex, ShadowSdf);
             }
             else
             {
                 _mpb.SetVector(PropShadowParams, Vector4.zero);
                 _mpb.SetFloat(PropShadowCorners, 0.0f);
+                _mpb.SetVector(PropShadowAdaptive, Vector4.zero);
             }
 
             _volumeRenderer.SetPropertyBlock(_mpb);

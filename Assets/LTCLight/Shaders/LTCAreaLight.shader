@@ -65,6 +65,7 @@ Shader "LTCLight/AreaLightVolume"
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_ShadowSdfInvSize)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_ShadowParams)
                 UNITY_DEFINE_INSTANCED_PROP(float, _LTC_ShadowCorners)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _LTC_ShadowAdaptive)
             UNITY_INSTANCING_BUFFER_END(LTCLightProps)
 
             #define LTCLIGHT_V0 UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_V0)
@@ -77,6 +78,7 @@ Shader "LTCLight/AreaLightVolume"
             #define LTCLIGHT_SHADOW_SDF_INVSIZE UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_ShadowSdfInvSize)
             #define LTCLIGHT_SHADOW_PARAMS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_ShadowParams)
             #define LTCLIGHT_SHADOW_CORNERS UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_ShadowCorners)
+            #define LTCLIGHT_SHADOW_ADAPTIVE UNITY_ACCESS_INSTANCED_PROP(LTCLightProps, _LTC_ShadowAdaptive)
 
             struct appdata
             {
@@ -127,18 +129,26 @@ Shader "LTCLight/AreaLightVolume"
                 return o;
             }
 
-            // Soft shadow via uniform fixed-step sampling.
-            // Unlike adaptive sphere tracing (t += h), the ray is sampled at
-            // evenly spaced positions, so marching noise / swirl artifacts on
-            // trilinearly-interpolated grid fields cannot occur. Each sample
-            // contributes the classic k*h/t clearance; the minimum wins.
+            // Soft shadow via fixed-step sampling with optional adaptive step
+            // count. Each sample contributes the classic k*h/t clearance; the
+            // minimum wins.
+            //
+            // Adaptive mode keeps the sample density at least as fine as the
+            // requested uniform steps near occluder surfaces (where the SDF
+            // clearance h is small and thin edges/occluders would otherwise be
+            // skipped), while expanding the step in open space up to
+            // seg * maxFactor. Skipped open-space samples have large h, so
+            // their k*h/t is far from the minimum and they cannot affect the
+            // result. The worst-case sample count is bounded by
+            // ceil(steps / minFactor), so the performance ceiling is explicit.
             float LTCLight_SoftShadow(
                 float3 worldPos,
                 float3 worldNorm,
                 float3 target,
                 float k,
                 float bias,
-                float steps)
+                float steps,
+                float4 adaptive)
             {
                 float3 toTarget = target - worldPos;
                 float maxT = length(toTarget);
@@ -188,15 +198,32 @@ Shader "LTCLight/AreaLightVolume"
                 float seg = (t1 - t0) / max(steps, 1.0);
                 float res = 1.0;
                 float t = t0 + seg * 0.5;
-                for (int i = 0; i < 64; i++)
+
+                float adaptiveOn = adaptive.x > 0.5;
+                float stepScale = max(adaptive.y, 0.1);
+                float minFactor = clamp(adaptive.z, 0.1, 1.0);
+                float effMinFactor = adaptiveOn ? minFactor : 1.0;
+                float minStep = seg * effMinFactor;
+                float maxStep = seg * max(adaptive.w, 1.0);
+                float maxStepsF = ceil(steps / effMinFactor);
+
+                for (int i = 0; i < 264; i++)
                 {
-                    if ((float)i >= steps) break;
+                    if ((float)i >= maxStepsF || t >= t1) break;
                     float3 p = ro + rd * t;
                     float3 uvw = (p - bmin) * LTCLIGHT_SHADOW_SDF_INVSIZE.xyz;
                     float h = max(_LTC_ShadowSdfTex.SampleLevel(sampler_LTC_ShadowSdfTex, saturate(uvw), 0).r, 1e-4);
                     res = min(res, k * h / t);
-                    t += seg;
                     if (res < 0.0001) break;
+
+                    if (adaptiveOn)
+                    {
+                        t += clamp(h * stepScale, minStep, maxStep);
+                    }
+                    else
+                    {
+                        t += seg;
+                    }
                 }
                 res = saturate(res);
                 return res * res * (3.0 - 2.0 * res);
@@ -304,10 +331,10 @@ Shader "LTCLight/AreaLightVolume"
                     if (LTCLIGHT_SHADOW_CORNERS > 1.5)
                     {
                         shadowAtt = 0.0;
-                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V0.xyz, k, bias, steps);
-                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V1.xyz, k, bias, steps);
-                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V2.xyz, k, bias, steps);
-                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V3.xyz, k, bias, steps);
+                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V0.xyz, k, bias, steps, LTCLIGHT_SHADOW_ADAPTIVE);
+                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V1.xyz, k, bias, steps, LTCLIGHT_SHADOW_ADAPTIVE);
+                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V2.xyz, k, bias, steps, LTCLIGHT_SHADOW_ADAPTIVE);
+                        shadowAtt += LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V3.xyz, k, bias, steps, LTCLIGHT_SHADOW_ADAPTIVE);
                         shadowAtt *= 0.25;
                     }
                     else if (LTCLIGHT_SHADOW_CORNERS > 0.5)
@@ -316,12 +343,12 @@ Shader "LTCLight/AreaLightVolume"
                         // centroid as the full quad, so the penumbra stays
                         // close to the 4-corner result at half the cost.
                         shadowAtt = 0.5 * (
-                            LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V0.xyz, k, bias, steps)
-                            + LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V3.xyz, k, bias, steps));
+                            LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V0.xyz, k, bias, steps, LTCLIGHT_SHADOW_ADAPTIVE)
+                            + LTCLight_SoftShadow(worldPos, worldNorm, LTCLIGHT_V3.xyz, k, bias, steps, LTCLIGHT_SHADOW_ADAPTIVE));
                     }
                     else
                     {
-                        shadowAtt = LTCLight_SoftShadow(worldPos, worldNorm, lightCenter, k, bias, steps);
+                        shadowAtt = LTCLight_SoftShadow(worldPos, worldNorm, lightCenter, k, bias, steps, LTCLIGHT_SHADOW_ADAPTIVE);
                     }
                     outCol *= shadowAtt;
                 }

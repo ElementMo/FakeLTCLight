@@ -94,9 +94,10 @@ public sealed class LTCAreaLightEditor : Editor
         {
             EditorGUILayout.ObjectField("Baked Shadow SDF", first.ShadowSdf, typeof(Texture3D), false);
             EditorGUILayout.HelpBox(
-                "阴影 SDF 为无符号距离场，运行时对每个受光像素做均匀固定步长采样。\n" +
+                "阴影 SDF 为无符号距离场，运行时对每个受光像素做固定步长采样（可开启自适应步数）。\n" +
                 "SdfShadowSteps：每根射线的采样数；SdfShadowSoftness：软阴影系数（越大越硬）；" +
-                "SdfShadowBias：自阴影偏移；SdfShadowCornerMode：阴影角采样模式（Center/TwoCorners/FourCorners，四角最柔和最贵）。",
+                "SdfShadowBias：自阴影偏移；SdfShadowCornerMode：阴影角采样模式（Center/TwoCorners/FourCorners，四角最柔和最贵）；" +
+                "SdfShadowAdaptive：自适应步数（空旷区域大步跳过、近表面加密，最坏步数 = Steps / MinFactor）。",
                 MessageType.None);
         }
 
